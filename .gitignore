@@ -2,7 +2,9 @@
 .venv/
 venv/
 __pycache__/
-*.py[cod]
+# Bytecode only (.pyc/.pyo). Do not ignore *.pyd: the packaged server's
+# compiled Python extension modules are essential runtime files.
+*.py[co]
 
 # Local secrets and environment overrides
 .env
@@ -27,9 +29,12 @@ data/**
 **/backups/**
 **/branding/**
 !data/.gitkeep
-# This is public starter curriculum data, not a local database or school records.
+# Starter curriculum data needed both by the source app and by the packaged
+# server bundle. This is public starter data, not a local database or records.
 !source/portal/data/
 !source/portal/data/default_curriculum.json
+!runtime/StudentPortalServer/_internal/portal/data/
+!runtime/StudentPortalServer/_internal/portal/data/default_curriculum.json
 
 # Generated build products; source, templates, static source files, and
 # migrations remain trackable and are enough to rebuild the application.
