@@ -1,6 +1,6 @@
 from django.contrib import admin
 from .models import (
-    AuditEvent, EnrollmentHistory, Grade, GradeSubject, Objective, Program,
+    AcademicYear, AuditEvent, EnrollmentHistory, Grade, GradeSubject, Objective, Program,
     ProgramGrade, Profile, Progress, ProgressEvent, Student, Subject, Task,
     TeachingAssignment,
 )
@@ -16,25 +16,34 @@ class ProgramGradeInline(admin.TabularInline):
     extra = 1
 
 
+@admin.register(AcademicYear)
+class AcademicYearAdmin(admin.ModelAdmin):
+    list_display = ("name", "start_date", "end_date", "is_active", "created_at")
+    list_filter = ("is_active",)
+
+
 @admin.register(Program)
 class ProgramAdmin(admin.ModelAdmin):
-    list_display = ("name", "subject", "status", "created_by", "created_at")
-    list_filter = ("status", "subject")
+    list_display = ("name", "year", "subject", "status", "created_by", "created_at")
+    list_filter = ("year", "status", "subject")
     search_fields = ("name", "description")
     inlines = (ProgramGradeInline,)
 
 
 @admin.register(Student)
 class StudentAdmin(admin.ModelAdmin):
-    list_display = ("user", "grade", "class_name", "status", "joined_on")
-    list_filter = ("grade", "status")
-    search_fields = ("user__username", "user__email", "user__first_name", "user__last_name")
+    list_display = ("full_name", "index", "year", "grade", "class_name", "status", "joined_on")
+    list_filter = ("year", "grade", "status")
+    search_fields = (
+        "full_name", "name_dhivehi", "index", "id_no", "parent_name",
+        "user__username", "user__email",
+    )
 
 
 @admin.register(TeachingAssignment)
 class TeachingAssignmentAdmin(admin.ModelAdmin):
-    list_display = ("teacher", "grade", "class_name", "subject", "active")
-    list_filter = ("grade", "subject", "active")
+    list_display = ("teacher", "year", "grade", "class_name", "subject", "active")
+    list_filter = ("year", "grade", "subject", "active")
 
 
 admin.site.register((Grade, GradeSubject, Objective, Profile, Progress, ProgressEvent,

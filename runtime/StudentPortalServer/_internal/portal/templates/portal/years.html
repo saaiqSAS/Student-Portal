@@ -1,0 +1,53 @@
+{% extends 'portal/base.html' %}
+{% block heading %}Academic years{% endblock %}
+{% block subtitle %}Each academic year keeps its own students, programs, teaching assignments, and progress.{% endblock %}
+{% block content %}
+<section class="panel welcome year-hero">
+  <div>
+    <p class="eyebrow">CURRENT ACADEMIC YEAR</p>
+    <h2>{{ active.name }}</h2>
+    <p>This is the year shown by default and used for all new records and progress updates. Older years stay available for review and are read-only.</p>
+  </div>
+  <a class="primary" href="{% url 'year_rollover' %}">Move to a new academic year</a>
+</section>
+
+<section class="panel">
+  <div class="panel-title"><h2>All academic years</h2><span class="muted">{{ years|length }} year(s)</span></div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Academic year</th><th>Dates</th><th>Status</th><th>Students</th><th>Programs</th><th>Assignments</th><th>Progress</th><th>Actions</th></tr></thead>
+      <tbody>
+        {% for row in years %}
+        <tr>
+          <td>
+            <b>{{ row.year.name }}</b>
+            {% if row.year.pk == view_year.pk and row.year.pk != active.pk %}<small>Viewing this year</small>{% endif %}
+          </td>
+          <td>
+            {% if row.year.start_date or row.year.end_date %}
+              {{ row.year.start_date|date:'M j, Y'|default:'…' }} – {{ row.year.end_date|date:'M j, Y'|default:'…' }}
+            {% else %}—{% endif %}
+          </td>
+          <td>{% if row.year.is_active %}<span class="status">Current</span>{% else %}<span class="status past">Past · read-only</span>{% endif %}</td>
+          <td>{{ row.active_students }} active<small>{{ row.students }} total record(s)</small></td>
+          <td>{{ row.programs }}<small>active program(s)</small></td>
+          <td>{{ row.assignments }}<small>active assignment(s)</small></td>
+          <td>{{ row.progress }}<small>record(s)</small></td>
+          <td class="actions-cell year-actions">
+            <a class="text-link" href="{% url 'students' %}?year={{ row.year.pk }}">Open students</a>
+            <a class="text-link" href="{% url 'programs' %}?year={{ row.year.pk }}">Programs</a>
+            <form method="post" class="inline-form">{% csrf_token %}<input type="hidden" name="action" value="rename"><input type="hidden" name="year" value="{{ row.year.pk }}"><input class="inline-input" name="name" value="{{ row.year.name }}" maxlength="40" aria-label="Rename {{ row.year.name }}" required><button class="secondary small">Rename</button></form>
+            {% if not row.year.is_active %}
+            <form method="post" class="inline-form" onsubmit="return confirm('Make {{ row.year.name|escapejs }} the current academic year? New records and progress updates will use it.');">{% csrf_token %}<input type="hidden" name="action" value="activate"><input type="hidden" name="year" value="{{ row.year.pk }}"><button class="secondary small">Make current</button></form>
+            {% endif %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="8" class="empty">No academic years yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="muted small-note">To carry records forward from a particular year, first use <b>Make current</b> on that year, then choose <b>Move to a new academic year</b>.</p>
+</section>
+{% endblock %}

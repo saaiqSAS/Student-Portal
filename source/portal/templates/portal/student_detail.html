@@ -1,0 +1,76 @@
+{% extends 'portal/base.html' %}
+{% block heading %}{{ student.display_name }}{% endblock %}
+{% block subtitle %}{{ student.year.name }}{% if student.index %} · Index {{ student.index }}{% endif %}{% if student.grade %} · {{ student.grade }}{% endif %}{% if student.class_name %} · Class {{ student.class_name }}{% endif %}{% endblock %}
+{% block content %}
+<div class="detail-actions">
+  {% if can_edit %}<a class="primary" href="{% url 'student_edit' student.pk %}">Edit student</a>{% endif %}
+  <a class="secondary button-link" href="{% url 'student_history' student.pk %}">Enrollment history</a>
+  <a class="quiet" href="{% url 'students' %}">Back to student list</a>
+</div>
+
+<section class="panel">
+  <h2>Student details</h2>
+  <div class="record-grid detail-grid">
+    <div><span>Index</span><b>{{ student.index|default:'—' }}</b></div>
+    <div><span>I.D No. / Birth Certi. No.</span><b>{{ student.id_no|default:'—' }}</b></div>
+    <div><span>Date of Birth</span><b>{{ student.date_of_birth|date:'M j, Y'|default:'—' }}</b></div>
+    <div><span>Sex</span><b>{{ student.get_sex_display|default:'—' }}</b></div>
+    <div class="span-2"><span>Name</span><b>{{ student.display_name }}</b></div>
+    <div class="span-2"><span>Full Name in Dhivehi</span><b dir="rtl" lang="dv" class="dhivehi">{{ student.name_dhivehi|default:'—' }}</b></div>
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Parent / guardian</h2>
+  <div class="record-grid detail-grid">
+    <div><span>Parent name</span><b>{{ student.parent_name|default:'—' }}</b></div>
+    <div><span>Parent ID No.</span><b>{{ student.parent_id_no|default:'—' }}</b></div>
+    <div><span>Parent Date of Birth</span><b>{{ student.parent_dob|date:'M j, Y'|default:'—' }}</b></div>
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Address &amp; contact</h2>
+  <div class="record-grid detail-grid">
+    <div class="span-2"><span>Present address</span><b>{{ student.present_address|default:'—' }}</b></div>
+    <div class="span-2"><span>Permanent address</span><b>{{ student.permanent_address|default:'—' }}</b></div>
+    <div><span>Contact Number</span><b>{{ student.phone|default:'—' }}</b></div>
+    <div><span>Atoll</span><b>{{ student.atoll|default:'—' }}</b></div>
+    <div><span>Island</span><b>{{ student.island|default:'—' }}</b></div>
+    <div><span>House</span><b>{{ student.house|default:'—' }}</b></div>
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Enrolment &amp; school record</h2>
+  <div class="record-grid detail-grid">
+    <div><span>Grade</span><b>{{ student.grade|default:'Unassigned' }}</b></div>
+    <div><span>Class</span><b>{{ student.class_name|default:'—' }}</b></div>
+    <div><span>Registered Grade</span><b>{{ student.registered_gr|default:'—' }}</b></div>
+    <div><span>Adm. dt</span><b>{{ student.joined_on|date:'M j, Y'|default:'—' }}</b></div>
+    <div class="span-2"><span>Previous school</span><b>{{ student.previous_school|default:'—' }}</b></div>
+    <div><span>Status</span><b>{{ student.get_status_display }}</b></div>
+    {% if student.field_01 or student.field_02 or student.field_03 or student.field_04 %}
+    <div><span>01</span><b>{{ student.field_01|default:'—' }}</b></div>
+    <div><span>02</span><b>{{ student.field_02|default:'—' }}</b></div>
+    <div><span>03</span><b>{{ student.field_03|default:'—' }}</b></div>
+    <div><span>04</span><b>{{ student.field_04|default:'—' }}</b></div>
+    {% endif %}
+  </div>
+  <h3>Transfers &amp; leaving</h3>
+  <div class="record-grid detail-grid">
+    <div><span>Transferred</span><b>{{ student.transferred|default:'—' }}</b></div>
+    <div><span>Date of leave</span><b>{{ student.date_of_leave|date:'M j, Y'|default:'—' }}</b></div>
+    <div class="span-2"><span>Reason</span><b>{{ student.leave_reason|default:'—' }}</b></div>
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Portal login</h2>
+  {% if student.email %}
+  <p class="muted">Linked account: <b>{{ student.email }}</b></p>
+  {% else %}
+  <p class="muted">No portal login is linked to this student record.</p>
+  {% endif %}
+</section>
+{% endblock %}

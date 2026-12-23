@@ -1,5 +1,25 @@
 from django.conf import settings
-from django.db import models
+from django.db import models, transaction
+
+
+class AcademicYear(models.Model):
+    name = models.CharField(max_length=40, unique=True)
+    start_date = models.DateField(null=True, blank=True)
+    end_date = models.DateField(null=True, blank=True)
+    is_active = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-id"]
+
+    def __str__(self):
+        return self.name
+
+    def save(self, *args, **kwargs):
+        with transaction.atomic():
+            if self.is_active:
+                AcademicYear.objects.filter(is_active=True).exclude(pk=self.pk).update(is_active=False)
+            super().save(*args, **kwargs)
 
 
 class Grade(models.Model):
@@ -62,21 +82,68 @@ class Student(models.Model):
         ACTIVE = "active", "Active"
         LEFT = "left", "Left school"
 
-    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="student_record")
+    class Sex(models.TextChoices):
+        MALE = "M", "Male"
+        FEMALE = "F", "Female"
+
+    year = models.ForeignKey(AcademicYear, on_delete=models.PROTECT, related_name="students")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="student_records")
+    index = models.CharField("Index", max_length=40, blank=True)
+    id_no = models.CharField("I.D No. / Birth Certi. No.", max_length=80, blank=True)
+    date_of_birth = models.DateField("Date of Birth", null=True, blank=True)
+    full_name = models.CharField("Name", max_length=150, blank=True)
+    name_dhivehi = models.CharField("Full Name in Dhivehi", max_length=200, blank=True)
+    parent_name = models.CharField("Parent name", max_length=150, blank=True)
+    parent_id_no = models.CharField("Parent ID No.", max_length=80, blank=True)
+    parent_dob = models.DateField("Parent Date of Birth", null=True, blank=True)
+    present_address = models.CharField("Present address", max_length=255, blank=True)
+    permanent_address = models.CharField("Permanent address", max_length=255, blank=True)
+    sex = models.CharField("Sex", max_length=1, choices=Sex.choices, blank=True)
+    phone = models.CharField("Contact Number", max_length=80, blank=True)
+    previous_school = models.CharField("Previous school", max_length=200, blank=True)
+    joined_on = models.DateField("Adm. dt", null=True, blank=True)
+    house = models.CharField("House", max_length=80, blank=True)
+    atoll = models.CharField("Atoll", max_length=80, blank=True)
+    island = models.CharField("Island", max_length=80, blank=True)
+    field_01 = models.CharField("01", max_length=40, blank=True)
+    field_02 = models.CharField("02", max_length=40, blank=True)
+    field_03 = models.CharField("03", max_length=40, blank=True)
+    field_04 = models.CharField("04", max_length=40, blank=True)
+    registered_gr = models.CharField("Registered Grade", max_length=80, blank=True)
+    transferred = models.CharField("Transferred", max_length=200, blank=True)
+    date_of_leave = models.DateField("Date of leave", null=True, blank=True)
+    leave_reason = models.CharField("Reason", max_length=500, blank=True)
     grade = models.ForeignKey(Grade, null=True, blank=True, on_delete=models.PROTECT, related_name="students")
-    class_name = models.CharField(max_length=80, blank=True)
-    joined_on = models.DateField(null=True, blank=True)
+    class_name = models.CharField("Class", max_length=80, blank=True)
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.ACTIVE)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        ordering = ["grade__sort_order", "class_name", "user__last_name", "user__first_name"]
+        ordering = ["grade__sort_order", "class_name", "full_name", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["year", "index"], condition=~models.Q(index=""), name="unique_student_index_per_year"),
+            models.UniqueConstraint(fields=["year", "user"], condition=models.Q(user__isnull=False), name="unique_student_user_per_year"),
+        ]
+
+    @property
+    def display_name(self):
+        name = self.full_name.strip()
+        if name:
+            return name
+        if self.user_id and self.user:
+            return self.user.get_full_name().strip() or self.user.username
+        return "Unnamed student"
+
+    @property
+    def email(self):
+        return self.user.email if self.user_id and self.user else ""
 
     def __str__(self):
-        return f"{self.user.get_full_name() or self.user.username} · {self.grade or 'Unassigned'}"
+        return f"{self.display_name} · {self.grade or 'Unassigned'}"
 
 
 class TeachingAssignment(models.Model):
+    year = models.ForeignKey(AcademicYear, on_delete=models.PROTECT, related_name="teaching_assignments")
     teacher = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="teaching_assignments")
     grade = models.ForeignKey(Grade, on_delete=models.PROTECT, related_name="teaching_assignments")
     subject = models.ForeignKey(Subject, on_delete=models.PROTECT, related_name="teaching_assignments")
@@ -87,7 +154,7 @@ class TeachingAssignment(models.Model):
 
     class Meta:
         ordering = ["grade__sort_order", "class_name", "subject__name", "teacher__last_name"]
-        constraints = [models.UniqueConstraint(fields=["teacher", "grade", "subject", "class_name"], name="unique_teaching_assignment")]
+        constraints = [models.UniqueConstraint(fields=["year", "teacher", "grade", "subject", "class_name"], name="unique_teaching_assignment_per_year")]
 
     def __str__(self):
         return f"{self.teacher} · {self.grade} {self.class_name or '(all classes)'} · {self.subject}"
@@ -98,6 +165,7 @@ class Program(models.Model):
         ACTIVE = "active", "Active"
         ARCHIVED = "archived", "Archived"
 
+    year = models.ForeignKey(AcademicYear, on_delete=models.PROTECT, related_name="programs")
     name = models.CharField(max_length=120)
     description = models.TextField(blank=True)
     subject = models.ForeignKey(Subject, on_delete=models.PROTECT, related_name="programs")

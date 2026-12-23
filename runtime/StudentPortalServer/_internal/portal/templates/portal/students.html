@@ -1,2 +1,41 @@
-{% extends 'portal/base.html' %}{% block heading %}{% if role == 'student' %}My student record{% elif role == 'teacher' %}My assigned students{% else %}Student records{% endif %}{% endblock %}{% block subtitle %}Search and view the student records available to your account.{% endblock %}
-{% block content %}<section class="panel"><form class="toolbar" method="get"><input name="q" value="{{ query }}" placeholder="Search by name, email, or class"><button class="secondary">Search</button><span class="muted">{{ students|length }} record(s)</span></form><div class="table-scroll"><table><thead><tr><th>Student</th><th>Grade</th><th>Class</th><th>Joined</th><th>Status</th>{% if role == 'admin' or role == 'smt' %}<th></th>{% endif %}</tr></thead><tbody>{% for student in students %}<tr><td><b>{{ student.user.get_full_name|default:student.user.username }}</b><small class="block">{{ student.user.email|default:student.user.username }}</small></td><td>{{ student.grade|default:'Unassigned' }}</td><td>{{ student.class_name|default:'—' }}</td><td>{{ student.joined_on|default:'—' }}</td><td><span class="status">{{ student.get_status_display }}</span></td>{% if role == 'admin' or role == 'smt' %}<td><a class="text-link" href="{% url 'student_edit' student.pk %}">Edit</a> · <a class="text-link" href="{% url 'student_history' student.pk %}">History</a></td>{% endif %}</tr>{% empty %}<tr><td colspan="6" class="empty">No student records found. An administrator can import accounts from CSV.</td></tr>{% endfor %}</tbody></table></div></section>{% endblock %}
+{% extends 'portal/base.html' %}
+{% block heading %}{% if role == 'student' %}My student record{% elif role == 'teacher' %}My assigned students{% else %}Student records{% endif %}{% endblock %}
+{% block subtitle %}{% if portal_year %}Academic year {{ portal_year.view.name }} · {% endif %}Search, view, and manage student records.{% endblock %}
+{% block content %}
+<section class="panel">
+  <div class="panel-title toolbar-row">
+    <form class="toolbar" method="get">
+      <input name="q" value="{{ query }}" placeholder="Search name, Dhivehi name, index, ID no., class, parent">
+      <button class="secondary" type="submit">Search</button>
+      <span class="muted">{{ students|length }} record(s)</span>
+    </form>
+    {% if can_add %}<a class="primary" href="{% url 'student_add' %}">Add student</a>{% endif %}
+  </div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Index</th><th>Student</th><th>Grade / Class</th><th>Date of Birth</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody>
+        {% for student in students %}
+        <tr>
+          <td>{{ student.index|default:'—' }}</td>
+          <td>
+            <b>{{ student.display_name }}</b>
+            {% if student.name_dhivehi %}<small class="dhivehi" dir="rtl" lang="dv">{{ student.name_dhivehi }}</small>{% endif %}
+            <small>{% if student.email %}{{ student.email }}{% else %}No portal login{% endif %}</small>
+          </td>
+          <td>{{ student.grade|default:'Unassigned' }}<small>{% if student.class_name %}Class {{ student.class_name }}{% else %}No class{% endif %}{% if student.registered_gr %} · Reg. Grade {{ student.registered_gr }}{% endif %}</small></td>
+          <td>{{ student.date_of_birth|date:'Y-m-d'|default:'—' }}</td>
+          <td><span class="status">{{ student.get_status_display }}</span></td>
+          <td class="actions-cell">
+            <a class="text-link" href="{% url 'student_detail' student.pk %}">View</a>
+            {% if role == 'admin' or role == 'smt' %}{% if not portal_year.read_only %} · <a class="text-link" href="{% url 'student_edit' student.pk %}">Edit</a>{% endif %} · <a class="text-link" href="{% url 'student_history' student.pk %}">History</a>{% endif %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" class="empty">No student records found{% if can_add %}. Use <b>Add student</b> to create one, or import accounts under Access &amp; accounts.{% endif %}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

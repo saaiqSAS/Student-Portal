@@ -1,0 +1,104 @@
+{% extends 'portal/base.html' %}
+{% block heading %}Move to a new academic year{% endblock %}
+{% block subtitle %}Create the next academic year from {{ source.name }} and choose what carries over.{% endblock %}
+{% block content %}
+<form method="post" id="rollover-form">
+{% csrf_token %}
+{% if form.non_field_errors %}<div class="message error">{{ form.non_field_errors }}</div>{% endif %}
+
+<section class="panel">
+  <h2>1. New academic year</h2>
+  <div class="form-grid">
+    <p>{{ form.name.label_tag }}{{ form.name }}{% if form.name.help_text %}<span class="helptext">{{ form.name.help_text }}</span>{% endif %}{{ form.name.errors }}</p>
+    <p>{{ form.start_date.label_tag }}{{ form.start_date }}{{ form.start_date.errors }}</p>
+    <p>{{ form.end_date.label_tag }}{{ form.end_date }}{{ form.end_date.errors }}</p>
+    <div class="check-field"><label class="check-item">{{ form.promote_students }} {{ form.promote_students.label }}</label><span class="helptext">{{ form.promote_students.help_text }}</span>{{ form.promote_students.errors }}</div>
+  </div>
+  <div class="message warning rollover-note">
+    <b>{{ form.name.value|default:"The new year" }}</b> will become the current academic year. Students are copied as new records in the new year; the originals in <b>{{ source.name }}</b> stay unchanged and read-only. <b>Progress, progress history, and enrollment history are not carried over</b>, so every carried student starts with a clean progress record. Archived programs are never copied.
+  </div>
+</section>
+
+<section class="panel" data-check-group>
+  <div class="panel-title">
+    <div><h2>2. Students to carry over</h2><p class="muted">Copied with index, ID/birth certificate number, date of birth, names, parent details, addresses, contact number, admission date, house, atoll, island, registered grade, transfer/leave fields, grade, class, status, and portal login link.</p></div>
+    <div class="check-tools"><button type="button" class="secondary small" data-check-all>Select all</button><button type="button" class="secondary small" data-check-none>Select none</button></div>
+  </div>
+  {% if student_rows %}
+  <div class="checklist">
+    {% for row in student_rows %}
+    <label class="check-row">
+      <input type="checkbox" name="students" value="{{ row.student.pk }}"{% if row.selected %} checked{% endif %}>
+      <span><b>{{ row.student.display_name }}</b>{% if row.student.name_dhivehi %} <span class="dhivehi" dir="rtl" lang="dv">{{ row.student.name_dhivehi }}</span>{% endif %}
+        <small>Index {{ row.student.index|default:'—' }} · {{ row.student.grade|default:'Unassigned' }}{% if row.student.class_name %} · Class {{ row.student.class_name }}{% endif %} · {{ row.student.get_status_display }}{% if row.student.email %} · Login {{ row.student.email }}{% else %} · No portal login{% endif %}</small>
+      </span>
+    </label>
+    {% endfor %}
+  </div>
+  <p class="muted small-note">{{ student_rows|length }} student record(s) in {{ source.name }}. Active students are selected by default.</p>
+  {% else %}
+  <p class="empty">No student records exist in {{ source.name }}. The new year will start with an empty student list.</p>
+  {% endif %}
+</section>
+
+<section class="panel" data-check-group>
+  <div class="panel-title">
+    <div><h2>3. Programs to carry over</h2><p class="muted">Each selected program is copied in full: descriptions, grade blocks, objectives, and tasks. You can edit the copies in the new year.</p></div>
+    <div class="check-tools"><button type="button" class="secondary small" data-check-all>Select all</button><button type="button" class="secondary small" data-check-none>Select none</button></div>
+  </div>
+  {% if program_rows %}
+  <div class="checklist">
+    {% for row in program_rows %}
+    <label class="check-row">
+      <input type="checkbox" name="programs" value="{{ row.program.pk }}"{% if row.selected %} checked{% endif %}>
+      <span><b>{{ row.program.name }}</b> <span class="chip">{{ row.program.subject }}</span>
+        <small>{% for block in row.program.grade_blocks.all %}{{ block.grade }}{% if not forloop.last %}, {% endif %}{% empty %}No grades{% endfor %} · {{ row.program.created_at|date:'M j, Y' }}</small>
+      </span>
+    </label>
+    {% endfor %}
+  </div>
+  <p class="muted small-note">{{ program_rows|length }} active program(s) in {{ source.name }}. Archived programs are not copied.</p>
+  {% else %}
+  <p class="empty">No active programs exist in {{ source.name }}. The new year will start with no programs.</p>
+  {% endif %}
+</section>
+
+<section class="panel" data-check-group>
+  <div class="panel-title">
+    <div><h2>4. Teaching assignments to carry over</h2><p class="muted">Copies each teacher's grade, class, and subject assignment into the new year.</p></div>
+    <div class="check-tools"><button type="button" class="secondary small" data-check-all>Select all</button><button type="button" class="secondary small" data-check-none>Select none</button></div>
+  </div>
+  {% if assignment_rows %}
+  <div class="checklist">
+    {% for row in assignment_rows %}
+    <label class="check-row">
+      <input type="checkbox" name="assignments" value="{{ row.assignment.pk }}"{% if row.selected %} checked{% endif %}>
+      <span><b>{{ row.assignment.teacher.get_full_name|default:row.assignment.teacher.username }}</b> · {{ row.assignment.grade }} · {{ row.assignment.class_name|default:'All classes' }} · {{ row.assignment.subject }}
+        <small>Assigned by {{ row.assignment.assigned_by.get_full_name|default:row.assignment.assigned_by.username|default:'—' }}</small>
+      </span>
+    </label>
+    {% endfor %}
+  </div>
+  <p class="muted small-note">{{ assignment_rows|length }} active assignment(s) in {{ source.name }}.</p>
+  {% else %}
+  <p class="empty">No active teaching assignments exist in {{ source.name }}.</p>
+  {% endif %}
+</section>
+
+<div class="actions">
+  <button class="primary" type="submit">Create year and carry over selected</button>
+  <a class="quiet" href="{% url 'years' %}">Cancel</a>
+</div>
+</form>
+<script>
+(() => {
+  document.querySelectorAll('[data-check-group]').forEach((group) => {
+    const boxes = () => Array.from(group.querySelectorAll('input[type=checkbox]'));
+    const all = group.querySelector('[data-check-all]');
+    const none = group.querySelector('[data-check-none]');
+    if (all) all.addEventListener('click', () => boxes().forEach((box) => { box.checked = true; }));
+    if (none) none.addEventListener('click', () => boxes().forEach((box) => { box.checked = false; }));
+  });
+})();
+</script>
+{% endblock %}

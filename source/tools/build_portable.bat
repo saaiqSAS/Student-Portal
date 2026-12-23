@@ -13,7 +13,7 @@ if not exist ".venv\Scripts\python.exe" (
 ".venv\Scripts\python.exe" manage.py migrate --run-syncdb
 if exist build rmdir /s /q build
 set "PORTAL_STATIC_DIR=static_build"
-".venv\Scripts\python.exe" manage.py collectstatic --noinput
+".venv\Scripts\python.exe" manage.py collectstatic --noinput --clear
 if errorlevel 1 (
   echo Source preparation failed. See the error above.
   pause

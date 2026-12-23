@@ -1,13 +1,56 @@
-{% extends 'portal/base.html' %}{% block heading %}Programs{% endblock %}{% block subtitle %}Build school programs with different objectives and tasks for each grade.{% endblock %}
+{% extends 'portal/base.html' %}
+{% block heading %}Programs{% endblock %}
+{% block subtitle %}Build school programs with different objectives and tasks for each grade.{% if portal_year %} Showing {{ portal_year.view.name }}.{% endif %}{% endblock %}
 {% block content %}
-{% if can_create %}<section class="panel"><h2>Create a program</h2><form method="post" id="program-form" class="stack-form">{% csrf_token %}
-{% for field in form %}{% if field.name != 'structure' %}<p>{{ field.label_tag }}{{ field }}{{ field.errors }}</p>{% endif %}{% endfor %}
-<label class="field-label">Grades covered</label><div class="check-grid" id="grade-picker">{% for grade in grades %}<label class="check-item"><input type="checkbox" value="{{ grade.pk }}" data-grade-name="{{ grade.name }}">{{ grade.name }}</label>{% empty %}<span class="muted">Add grades first.</span>{% endfor %}</div>
-<div id="grade-builders" class="content-stack"></div>
-<input type="hidden" name="structure" id="program-structure" value="[]">{% if form.structure.errors %}<div class="errorlist">{{ form.structure.errors }}</div>{% endif %}
-<button class="primary" type="submit">Create program</button></form></section>{% endif %}
-<section class="panel"><h2>Programs in this view</h2>{% for program in programs %}<article class="program"><div class="program-head"><div><span class="chip">{{ program.subject }}</span><h3>{{ program.name }}</h3><p>{{ program.description|default:'No description' }}</p></div>{% if role == 'admin' %}<form method="post" onsubmit="return confirm('Archive this program? Existing progress remains in history.');">{% csrf_token %}<input type="hidden" name="action" value="archive"><input type="hidden" name="program" value="{{ program.pk }}"><button class="link-danger">Archive</button></form>{% endif %}</div>{% for block in program.grade_blocks.all %}<div class="grade-block"><h4>{{ block.grade }}</h4>{% for objective in block.objectives.all %}<div class="objective"><b>{{ objective.title }}</b><ol>{% for task in objective.tasks.all %}<li>{{ task.title }}</li>{% empty %}<li class="muted">No tasks.</li>{% endfor %}</ol></div>{% endfor %}</div>{% endfor %}</article>{% empty %}<p class="empty">No programs are available in this view.</p>{% endfor %}</section>
-{% if can_create %}<script>
+{% if can_create %}
+<section class="panel">
+  <h2>Create a program in {{ portal_year.active.name }}</h2>
+  <form method="post" id="program-form" class="stack-form">{% csrf_token %}
+    {% for field in form %}{% if field.name != 'structure' %}<p>{{ field.label_tag }}{{ field }}{{ field.errors }}</p>{% endif %}{% endfor %}
+    <label class="field-label">Grades covered</label>
+    <div class="check-grid" id="grade-picker">
+      {% for grade in grades %}<label class="check-item"><input type="checkbox" value="{{ grade.pk }}" data-grade-name="{{ grade.name }}">{{ grade.name }}</label>{% empty %}<span class="muted">Add grades first.</span>{% endfor %}
+    </div>
+    <div id="grade-builders" class="content-stack"></div>
+    <input type="hidden" name="structure" id="program-structure" value="[]">
+    {% if form.structure.errors %}<div class="errorlist">{{ form.structure.errors }}</div>{% endif %}
+    <button class="primary" type="submit">Create program</button>
+  </form>
+</section>
+{% endif %}
+<section class="panel">
+  <h2>Programs in {{ portal_year.view.name }}</h2>
+  {% for program in programs %}
+  <article class="program">
+    <div class="program-head">
+      <div>
+        <span class="chip">{{ program.subject }}</span>
+        <h3>{{ program.name }}</h3>
+        <p>{{ program.description|default:'No description' }}</p>
+      </div>
+      {% if role == 'admin' and not portal_year.read_only %}
+      <form method="post" onsubmit="return confirm('Archive this program? Existing progress remains in history.');">{% csrf_token %}
+        <input type="hidden" name="action" value="archive">
+        <input type="hidden" name="program" value="{{ program.pk }}">
+        <button class="link-danger">Archive</button>
+      </form>
+      {% endif %}
+    </div>
+    {% for block in program.grade_blocks.all %}
+    <div class="grade-block">
+      <h4>{{ block.grade }}</h4>
+      {% for objective in block.objectives.all %}
+      <div class="objective"><b>{{ objective.title }}</b><ol>{% for task in objective.tasks.all %}<li>{{ task.title }}</li>{% empty %}<li class="muted">No tasks.</li>{% endfor %}</ol></div>
+      {% endfor %}
+    </div>
+    {% endfor %}
+  </article>
+  {% empty %}
+  <p class="empty">No programs are available in this view.</p>
+  {% endfor %}
+</section>
+{% if can_create %}
+<script>
 (()=>{
 const picker=document.getElementById('grade-picker');
 const host=document.getElementById('grade-builders');
@@ -38,4 +81,6 @@ document.getElementById('program-form').addEventListener('submit',event=>{
  if(!blocks.length){event.preventDefault();alert('Select at least one grade and add its objectives.');}
 });
 })();
-</script>{% endif %}{% endblock %}
+</script>
+{% endif %}
+{% endblock %}

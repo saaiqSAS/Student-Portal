@@ -1,9 +1,4 @@
 :root {
-  --red: #9900cc;
-  --red-dark: color-mix(in srgb, var(--red) 78%, black);
-  --brand-soft: color-mix(in srgb, var(--red) 7%, white);
-  --brand-border: color-mix(in srgb, var(--red) 18%, white);
-  --brand-focus: color-mix(in srgb, var(--red) 22%, white);
   --ink: #202126;
   --muted: #71727a;
   --line: #e8e5e3;
@@ -125,16 +120,62 @@ td small, .block { display: block; color: #88868b; font-size: 11px; }
 .app-footer { margin-top: 30px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--red); text-align: center; font-size: 10px; }
 .login-wrap footer { color: var(--red); text-align: center; line-height: 1.5; }
 
+/* Academic years, student forms, and rollover */
+.year-picker { display: grid; gap: 5px; padding: 0 6px 15px; }
+.year-picker label { font-size: 10px; text-transform: uppercase; letter-spacing: .1em; color: #89828d; font-weight: 800; }
+.year-picker select { width: 100%; border: 1px solid #dcd9d8; border-radius: 7px; background: #fff; padding: 7px 8px; color: var(--ink); font: 12px "Segoe UI", Arial, sans-serif; }
+.year-picker select:focus { outline: 2px solid var(--brand-focus); border-color: var(--red); }
+.message.warning { background: #fff7e6; color: #7a5200; border: 1px solid #f3dfb5; }
+.archived-notice { margin: 0 0 16px; }
+.archived-notice a { text-decoration: underline; font-weight: 700; }
+.year-hero { display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap; }
+.year-hero p { margin: 5px 0 0; font-size: 13px; }
+.year-hero .primary { flex: 0 0 auto; }
+.year-actions { min-width: 230px; }
+.inline-form { display: inline-flex; align-items: center; gap: 5px; margin: 3px 6px 0 0; }
+.inline-input { width: 110px; border: 1px solid #dcd9d8; border-radius: 6px; padding: 5px 7px; font: 12px "Segoe UI", Arial, sans-serif; color: var(--ink); }
+.small-note { font-size: 11px; margin: 10px 0 0; }
+.status.past { background: #f4f3f5; border-color: #e3e0e3; color: #77747c; }
+.rollover-note { margin-top: 14px; font-size: 12px; line-height: 1.6; }
+.toolbar-row { flex-wrap: wrap; align-items: flex-start; gap: 12px; }
+.toolbar-row .toolbar { flex: 1; min-width: 240px; margin-bottom: 0; }
+.toolbar-row .muted { white-space: nowrap; font-size: 12px; }
+.dhivehi { font-family: "MV Boli", "Faruma", "Segoe UI", Tahoma, sans-serif; direction: rtl; unicode-bidi: plaintext; }
+.detail-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; margin-bottom: 16px; }
+.record-grid .span-2 { grid-column: span 2; }
+.actions-cell a { white-space: nowrap; }
+.form-grid.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.form-grid input[type=checkbox] { width: auto; margin: 0 6px 0 0; display: inline-block; }
+.form-grid .check-field { display: flex; flex-direction: column; gap: 4px; }
+.form-grid .check-field .check-item { display: flex; align-items: center; gap: 4px; font-size: 12px; }
+.form-grid .helptext, .helptext { display: block; font-size: 11px; color: #89868b; font-weight: 400; margin-top: 4px; }
+.check-tools { display: flex; gap: 6px; flex: 0 0 auto; }
+.checklist { border: 1px solid var(--line); border-radius: 9px; max-height: 300px; overflow: auto; background: #fdfcfc; }
+.check-row { display: flex; align-items: flex-start; gap: 9px; padding: 9px 11px; border-bottom: 1px solid #f0eeee; font-size: 12px; cursor: pointer; }
+.check-row:last-child { border-bottom: 0; }
+.check-row:hover { background: var(--brand-soft); }
+.check-row input { margin: 3px 0 0; flex: 0 0 auto; }
+.check-row > span { min-width: 0; }
+.check-row .dhivehi { font-size: 12px; }
+.check-row small { display: block; color: #88868b; font-size: 11px; margin-top: 2px; }
+.panel-title > div > p { margin: 4px 0 0; font-size: 12px; }
+.actions .quiet { font-size: 12px; }
+
 @media (max-width: 900px) {
   .layout { grid-template-columns: 190px 1fr; }
   .content { padding: 28px 20px; }
   .metrics { grid-template-columns: repeat(2, 1fr); }
   .record-grid { grid-template-columns: repeat(2, 1fr); }
+  .form-grid.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .progress-form { grid-template-columns: 1fr 135px; }
   .progress-form input { grid-column: 1; }
   .progress-form button { grid-column: 2; grid-row: 2; }
 }
 @media (max-width: 640px) {
+  .year-picker { padding: 2px 0 10px; max-width: 240px; }
+  .panel-title { flex-wrap: wrap; }
+  .form-grid.four { grid-template-columns: 1fr; }
+  .year-hero .primary { width: 100%; }
   .topbar { height: auto; min-height: 66px; gap: 12px; padding: 10px 15px; }
   .brand { font-size: 13px; }
   .brand-full { max-width: 145px; max-height: 40px; }

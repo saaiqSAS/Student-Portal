@@ -1,2 +1,0 @@
-{% extends 'portal/base.html' %}{% block heading %}Edit student record{% endblock %}{% block subtitle %}{{ student.user.get_full_name|default:student.user.username }} · {{ student.user.email }}{% endblock %}
-{% block content %}<section class="panel narrow"><form method="post" class="stack-form">{% csrf_token %}{{ form.as_p }}<div class="actions"><button class="primary">Save record</button><a class="secondary button-link" href="{% url 'student_history' student.pk %}">View history</a><a class="quiet" href="{% url 'students' %}">Cancel</a></div></form></section>{% endblock %}

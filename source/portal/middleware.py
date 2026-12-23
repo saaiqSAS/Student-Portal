@@ -1,11 +1,12 @@
 from django.contrib.auth import logout
 from django.shortcuts import redirect
-from django.urls import reverse
+
+from .models import Student
+from .years import get_active_year
 
 
 class PasswordChangeRequiredMiddleware:
     """Force accounts provisioned with temporary passwords to replace them."""
-    exempt_names = {"password_change", "logout", "admin:login", "admin:logout"}
 
     def __init__(self, get_response):
         self.get_response = get_response
@@ -18,8 +19,8 @@ class PasswordChangeRequiredMiddleware:
                 if request.path not in ("/password/change/", "/logout/") and not request.path.startswith("/static/"):
                     return redirect("password_change")
             if profile and profile.role == "student":
-                student = getattr(user, "student_record", None)
-                if student and student.status == "left":
+                student = Student.objects.filter(user=user, year=get_active_year()).first()
+                if student and student.status == Student.Status.LEFT:
                     logout(request)
                     return redirect("login")
         return self.get_response(request)

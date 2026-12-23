@@ -23,6 +23,12 @@ When the server first opens a new database, it adds the 16 school grades with th
 
 Use **Create backup** to write a consistent SQLite database backup and matching key file under `data/backups`. Use **Factory reset** only when you intend to permanently remove portal accounts, records, settings, logos, keys, and backups.
 
+## Students and academic years
+
+Administrators manage student records under **Students**. **Add student** creates a record with the school's full student details (index, ID/birth certificate number, date of birth, English and Dhivehi names, parent details, addresses, sex, contact number, previous school, admission date, house, atoll, island, registered grade, transfers and leaving details, grade and class). A portal login is optional: entering an email and temporary password creates a linked student account, and existing records without a login can add one later. Importing a student list as CSV and changing an account role to Student also create records in the current academic year.
+
+Every student, program, and teaching assignment belongs to an **academic year**, managed under **Academic years**. The current year is shown by default throughout the portal. **Move to a new academic year** creates the next year and makes it current, with checkboxes to choose which students (optionally promoted to the next grade), programs, and teaching assignments carry over. Carried students are copied as new records in the new year; the originals stay unchanged. Progress, progress history, and enrollment history never carry over, so each new year starts with fresh progress. Older years remain available through the academic-year selector for review and are read-only.
+
 ## Rebuilding from source
 
 Install 64-bit Python 3.12 or newer. Run `source/tools/setup_windows.bat` once, then `source/tools/build_portable.bat`. The build updates both root launcher files and the GUI and server runtimes while preserving the root `data` folder. The editable GUI implementation remains in `source/manager.py`, the tiny Windows launcher in `source/launcher.cs`, and the batch handoff in `source/start_portal_gui.bat`. Building also needs the .NET Framework 4.x C# compiler, normally available with Windows developer tools.

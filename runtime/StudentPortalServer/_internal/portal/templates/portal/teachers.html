@@ -1,2 +1,20 @@
-{% extends 'portal/base.html' %}{% block heading %}{% if role == 'teacher' %}My teaching assignments{% else %}Teacher assignments{% endif %}{% endblock %}{% block subtitle %}Classes and subjects available to each teacher.{% endblock %}
-{% block content %}{% if role == 'admin' or role == 'smt' %}<section class="panel"><h2>Assign a teacher</h2><form method="post" class="form-grid">{% csrf_token %}<input type="hidden" name="action" value="assign">{{ form.as_p }}<div class="wide"><button class="primary">Save assignment</button></div></form><p class="muted">For SMT, available grades and subjects are restricted to your scope.</p></section>{% endif %}<section class="panel"><h2>Current assignments</h2><div class="table-scroll"><table><thead><tr><th>Teacher</th><th>Grade</th><th>Class</th><th>Subject</th></tr></thead><tbody>{% for item in assignments %}<tr><td>{{ item.teacher.get_full_name|default:item.teacher.username }}</td><td>{{ item.grade }}</td><td>{{ item.class_name|default:'All classes' }}</td><td>{{ item.subject }}</td></tr>{% empty %}<tr><td colspan="4" class="empty">No teaching assignments have been added.</td></tr>{% endfor %}</tbody></table></div></section>{% endblock %}
+{% extends 'portal/base.html' %}
+{% block heading %}{% if role == 'teacher' %}My teaching assignments{% else %}Teacher assignments{% endif %}{% endblock %}
+{% block subtitle %}Classes and subjects available to each teacher{% if portal_year %} · {{ portal_year.view.name }}{% endif %}.{% endblock %}
+{% block content %}
+{% if role == 'admin' or role == 'smt' %}
+<section class="panel">
+  <h2>Assign a teacher{% if portal_year %} in {{ portal_year.active.name }}{% endif %}</h2>
+  {% if can_assign %}
+  <form method="post" class="form-grid">{% csrf_token %}<input type="hidden" name="action" value="assign">{{ form.as_p }}<div class="wide"><button class="primary">Save assignment</button></div></form>
+  <p class="muted">For SMT, available grades and subjects are restricted to your scope.</p>
+  {% else %}
+  <p class="muted">Archived academic years are read-only. Teaching assignments can only be changed in the current academic year.</p>
+  {% endif %}
+</section>
+{% endif %}
+<section class="panel">
+  <h2>Assignments{% if portal_year %} in {{ portal_year.view.name }}{% endif %}</h2>
+  <div class="table-scroll"><table><thead><tr><th>Teacher</th><th>Grade</th><th>Class</th><th>Subject</th></tr></thead><tbody>{% for item in assignments %}<tr><td>{{ item.teacher.get_full_name|default:item.teacher.username }}</td><td>{{ item.grade }}</td><td>{{ item.class_name|default:'All classes' }}</td><td>{{ item.subject }}</td></tr>{% empty %}<tr><td colspan="4" class="empty">No teaching assignments have been added for this academic year.</td></tr>{% endfor %}</tbody></table></div>
+</section>
+{% endblock %}

@@ -1,0 +1,78 @@
+{% extends 'portal/base.html' %}
+{% block heading %}{% if is_add %}Add student{% else %}Edit student record{% endif %}{% endblock %}
+{% block subtitle %}{% if is_add %}Create a student record in academic year {{ year.name }}. The student name is required; other fields can be completed later.{% else %}{{ student.display_name }} · {{ year.name }}{% endif %}{% endblock %}
+{% block content %}
+<form method="post">
+{% csrf_token %}
+{% if form.non_field_errors %}<div class="message error">{{ form.non_field_errors }}</div>{% endif %}
+
+<section class="panel">
+  <h2>Student details</h2>
+  <div class="form-grid">
+    <p>{{ form.index.label_tag }}{{ form.index }}{{ form.index.errors }}</p>
+    <p>{{ form.id_no.label_tag }}{{ form.id_no }}{{ form.id_no.errors }}</p>
+    <p>{{ form.full_name.label_tag }}{{ form.full_name }}{{ form.full_name.errors }}</p>
+    <p>{{ form.name_dhivehi.label_tag }}{{ form.name_dhivehi }}{{ form.name_dhivehi.errors }}</p>
+    <p>{{ form.date_of_birth.label_tag }}{{ form.date_of_birth }}{{ form.date_of_birth.errors }}</p>
+    <p>{{ form.sex.label_tag }}{{ form.sex }}{{ form.sex.errors }}</p>
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Parent / guardian</h2>
+  <div class="form-grid">
+    <p>{{ form.parent_name.label_tag }}{{ form.parent_name }}{{ form.parent_name.errors }}</p>
+    <p>{{ form.parent_id_no.label_tag }}{{ form.parent_id_no }}{{ form.parent_id_no.errors }}</p>
+    <p>{{ form.parent_dob.label_tag }}{{ form.parent_dob }}{{ form.parent_dob.errors }}</p>
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Address &amp; contact</h2>
+  <div class="form-grid">
+    <p>{{ form.present_address.label_tag }}{{ form.present_address }}{{ form.present_address.errors }}</p>
+    <p>{{ form.permanent_address.label_tag }}{{ form.permanent_address }}{{ form.permanent_address.errors }}</p>
+    <p>{{ form.phone.label_tag }}{{ form.phone }}{{ form.phone.errors }}</p>
+    <p>{{ form.atoll.label_tag }}{{ form.atoll }}{{ form.atoll.errors }}</p>
+    <p>{{ form.island.label_tag }}{{ form.island }}{{ form.island.errors }}</p>
+    <p>{{ form.house.label_tag }}{{ form.house }}{{ form.house.errors }}</p>
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Enrolment &amp; school record</h2>
+  <div class="form-grid">
+    <p>{{ form.grade.label_tag }}{{ form.grade }}{{ form.grade.errors }}</p>
+    <p>{{ form.class_name.label_tag }}{{ form.class_name }}{{ form.class_name.errors }}</p>
+    <p>{{ form.registered_gr.label_tag }}{{ form.registered_gr }}{{ form.registered_gr.errors }}</p>
+    <p>{{ form.joined_on.label_tag }}{{ form.joined_on }}{{ form.joined_on.errors }}</p>
+    <p>{{ form.previous_school.label_tag }}{{ form.previous_school }}{{ form.previous_school.errors }}</p>
+    <p>{{ form.status.label_tag }}{{ form.status }}{{ form.status.errors }}</p>
+  </div>
+  <h3>Transfers &amp; leaving</h3>
+  <div class="form-grid">
+    <p>{{ form.transferred.label_tag }}{{ form.transferred }}{{ form.transferred.errors }}</p>
+    <p>{{ form.date_of_leave.label_tag }}{{ form.date_of_leave }}{{ form.date_of_leave.errors }}</p>
+    <p class="wide">{{ form.leave_reason.label_tag }}{{ form.leave_reason }}{{ form.leave_reason.errors }}</p>
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Portal login</h2>
+  {% if form.has_linked_account %}
+  <p class="muted">This student is linked to the portal account <b>{{ form.instance.user.email|default:form.instance.user.username }}</b>. Manage the login from <a class="text-link" href="{% url 'access' %}">Access &amp; accounts</a>.</p>
+  {% else %}
+  <p class="muted">A portal login is optional. Enter an email and temporary password to create a student account at the same time; the student must change the password at first sign-in.</p>
+  <div class="form-grid">
+    <p>{{ form.account_email.label_tag }}{{ form.account_email }}{% if form.account_email.help_text %}<span class="helptext">{{ form.account_email.help_text }}</span>{% endif %}{{ form.account_email.errors }}</p>
+    <p>{{ form.account_password.label_tag }}{{ form.account_password }}{% if form.account_password.help_text %}<span class="helptext">{{ form.account_password.help_text }}</span>{% endif %}{{ form.account_password.errors }}</p>
+  </div>
+  {% endif %}
+</section>
+
+<div class="actions">
+  <button class="primary" type="submit">{% if is_add %}Add student{% else %}Save changes{% endif %}</button>
+  <a class="quiet" href="{% url 'students' %}">Cancel</a>
+</div>
+</form>
+{% endblock %}

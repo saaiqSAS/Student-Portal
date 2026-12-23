@@ -6,6 +6,7 @@ import sys
 from django.core.management.base import BaseCommand
 
 from portal.models import Grade, Subject
+from portal.years import get_active_year
 
 
 def curriculum_file():
@@ -31,6 +32,8 @@ class Command(BaseCommand):
         for name in data["subjects"]:
             _, created = Subject.objects.get_or_create(name=name, defaults={"active": True})
             subjects_added += int(created)
+        year = get_active_year()
         self.stdout.write(self.style.SUCCESS(
-            f"Starter curriculum ready ({grades_added} grades and {subjects_added} subjects added)."
+            f"Starter curriculum ready ({grades_added} grades and {subjects_added} subjects added). "
+            f"Current academic year: {year.name}."
         ))

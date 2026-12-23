@@ -1,8 +1,12 @@
 from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
+from django.db.models import Q
 
-from .models import Grade, GradeSubject, Profile, Progress, Student, Subject, TeachingAssignment
+from .models import (
+    AcademicYear, Grade, GradeSubject, Profile, Progress, Student, Subject, TeachingAssignment,
+)
 
 User = get_user_model()
 
@@ -102,15 +106,114 @@ class GradeSubjectForm(forms.Form):
         return row
 
 
-class StudentEditForm(forms.ModelForm):
+class StudentForm(forms.ModelForm):
+    """Full student record. Creating a portal login is optional and only offered when none is linked."""
+
+    full_name = forms.CharField(label="Name", max_length=150)
+    account_email = forms.EmailField(
+        label="Portal login email (optional)", required=False, max_length=150,
+        help_text="Create a local student login with this email. Leave blank to store the record without a login.",
+    )
+    account_password = forms.CharField(
+        label="Temporary password", required=False, widget=forms.PasswordInput, min_length=10,
+        help_text="Required when a login email is entered. The student must change it at first sign-in.",
+    )
+
     class Meta:
         model = Student
-        fields = ["grade", "class_name", "joined_on", "status"]
-        widgets = {"joined_on": forms.DateInput(attrs={"type": "date"})}
+        fields = [
+            "index", "id_no", "date_of_birth", "full_name", "name_dhivehi", "sex",
+            "parent_name", "parent_id_no", "parent_dob",
+            "present_address", "permanent_address", "phone", "atoll", "island", "house",
+            "grade", "class_name", "registered_gr", "joined_on", "previous_school",
+            "transferred", "date_of_leave", "leave_reason", "status",
+        ]
+        widgets = {
+            "date_of_birth": forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+            "parent_dob": forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+            "joined_on": forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+            "date_of_leave": forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+            "name_dhivehi": forms.TextInput(attrs={"dir": "rtl", "lang": "dv"}),
+            "leave_reason": forms.Textarea(attrs={"rows": 2}),
+        }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, year, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["grade"].queryset = Grade.objects.filter(active=True)
+        self.year = year
+        grades = Q(active=True)
+        if self.instance.pk and self.instance.grade_id:
+            grades |= Q(pk=self.instance.grade_id)
+        self.fields["grade"].queryset = Grade.objects.filter(grades).distinct()
+        self.fields["grade"].required = False
+        self.fields["grade"].empty_label = "Unassigned"
+        self.has_linked_account = bool(self.instance.pk and self.instance.user_id)
+
+    @property
+    def show_account_fields(self):
+        return not self.has_linked_account
+
+    def clean_full_name(self):
+        value = (self.cleaned_data.get("full_name") or "").strip()
+        if not value:
+            raise forms.ValidationError("Enter the student's name.")
+        return value
+
+    def clean_index(self):
+        value = (self.cleaned_data.get("index") or "").strip()
+        if value:
+            existing = Student.objects.filter(year=self.year, index__iexact=value)
+            if self.instance.pk:
+                existing = existing.exclude(pk=self.instance.pk)
+            if existing.exists():
+                raise forms.ValidationError("Another student in this academic year already uses this index.")
+        return value
+
+    def clean(self):
+        data = super().clean()
+        if self.has_linked_account:
+            return data
+        email = (data.get("account_email") or "").strip().lower()
+        password = data.get("account_password") or ""
+        if email:
+            data["account_email"] = email
+            if User.objects.filter(Q(username__iexact=email) | Q(email__iexact=email)).exists():
+                self.add_error("account_email", "An account with this email already exists.")
+            if not password:
+                self.add_error("account_password", "Set a temporary password for the new login account.")
+        elif password:
+            self.add_error("account_email", "Enter a login email for the new account, or clear the password.")
+        if email and password:
+            try:
+                validate_password(password)
+            except ValidationError as exc:
+                self.add_error("account_password", exc)
+        return data
+
+    def save(self, commit=True):
+        student = super().save(commit=False)
+        student.year = self.year
+        create_login = bool(not self.has_linked_account and self.cleaned_data.get("account_email"))
+        if not commit:
+            return student
+        if create_login:
+            email = self.cleaned_data["account_email"].strip().lower()
+            user = User.objects.create_user(
+                username=email, email=email, first_name=student.full_name[:150], last_name="",
+                password=self.cleaned_data["account_password"],
+            )
+            profile = user.portal_profile
+            profile.role = Profile.Role.STUDENT
+            profile.must_change_password = True
+            profile.save()
+            student.user = user
+        student.save()
+        if student.user_id and not create_login:
+            user = student.user
+            if user.first_name != student.full_name[:150] or user.last_name:
+                user.first_name = student.full_name[:150]
+                user.last_name = ""
+                user.save(update_fields=["first_name", "last_name"])
+        return student
 
 
 class TeachingAssignmentForm(forms.ModelForm):
@@ -167,7 +270,7 @@ class ProgressForm(forms.Form):
 
 
 class CsvImportForm(forms.Form):
-    file = forms.FileField(help_text="CSV headers: email,first_name,last_name,role,grade,class_name,joined_on. New accounts get a temporary password set here by the administrator.")
+    file = forms.FileField(help_text="CSV headers: email,first_name,last_name,role,grade,class_name,joined_on. Student-role accounts are enrolled in the current academic year. New accounts get the temporary password set here by the administrator.")
     temporary_password = forms.CharField(widget=forms.PasswordInput, min_length=10)
 
     def clean_temporary_password(self):
@@ -175,3 +278,26 @@ class CsvImportForm(forms.Form):
         validate_password(value)
         return value
 
+
+class AcademicYearForm(forms.Form):
+    name = forms.CharField(label="New academic year name", max_length=40, widget=forms.TextInput(attrs={"placeholder": "e.g. 2027"}))
+    start_date = forms.DateField(label="Start date (optional)", required=False, widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"))
+    end_date = forms.DateField(label="End date (optional)", required=False, widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"))
+    promote_students = forms.BooleanField(
+        label="Promote carried students to the next grade", required=False,
+        help_text="Uses the grade order in Grades & subjects. Promoted students' class is cleared so you can set the new class; students in the final grade keep their grade.",
+    )
+
+    def clean_name(self):
+        name = " ".join((self.cleaned_data.get("name") or "").split())
+        if not name:
+            raise forms.ValidationError("Enter a name for the new academic year.")
+        if AcademicYear.objects.filter(name__iexact=name).exists():
+            raise forms.ValidationError("An academic year with that name already exists.")
+        return name
+
+    def clean(self):
+        data = super().clean()
+        if data.get("start_date") and data.get("end_date") and data["start_date"] > data["end_date"]:
+            self.add_error("end_date", "End date must be on or after the start date.")
+        return data
