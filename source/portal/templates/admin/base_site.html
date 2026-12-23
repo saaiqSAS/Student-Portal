@@ -1,0 +1,12 @@
+{% extends "admin/base.html" %}
+{% load i18n %}
+{% block title %}{{ title }} | {{ site_title|default:_('Student Portal administration') }}{% endblock %}
+{% block branding %}
+<h1 id="site-name"><a href="{% url 'admin:index' %}">{{ site_header|default:_('Student Portal administration') }}</a></h1>
+{% endblock %}
+{% block nav-global %}{% endblock %}
+{% block extrastyle %}
+{{ block.super }}
+<style>:root{--primary:{{ portal_brand.primary_color }};--secondary:{{ portal_brand.dark_color }};--link-fg:{{ portal_brand.primary_color }};--link-hover-color:{{ portal_brand.dark_color }}}</style>
+{% endblock %}
+{% block footer %}<div style="width:100%;text-align:center;color:{{ portal_brand.primary_color }};font-size:12px;padding:8px 0">Powered by <strong>saaiqSAS Student Portal</strong></div>{% endblock %}

@@ -1,0 +1,21 @@
+{% load static %}<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="{{ portal_brand.primary_color }}"><title>{% block title %}{{ portal_brand.school_name }} · Student Portal{% endblock %}</title>
+<style>:root{--red:{{ portal_brand.primary_color }};--red-dark:{{ portal_brand.dark_color }};--brand-soft:color-mix(in srgb,{{ portal_brand.primary_color }} 7%,white);--brand-border:color-mix(in srgb,{{ portal_brand.primary_color }} 18%,white);--brand-focus:color-mix(in srgb,{{ portal_brand.primary_color }} 22%,white)}</style>
+<link rel="stylesheet" href="{% static 'portal/portal.css' %}"></head>
+<body>
+{% if user.is_authenticated %}
+<header class="topbar"><a class="brand" href="{% url 'dashboard' %}">{% if portal_brand.logo_full_url %}<img class="brand-full" src="{{ portal_brand.logo_full_url }}" alt="{{ portal_brand.school_name }}">{% else %}{% if portal_brand.logo_mark_url %}<img class="brand-mark" src="{{ portal_brand.logo_mark_url }}" alt="">{% else %}<span class="crest">{{ portal_brand.initials }}</span>{% endif %}<span>{{ portal_brand.school_name }}<small>Student Portal</small></span>{% endif %}</a><div class="identity"><span>{{ user.get_full_name|default:user.username }}<small>{{ user.email|default:user.username }}</small></span><form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="quiet" type="submit">Sign out</button></form></div></header>
+<div class="layout"><aside class="sidebar"><div class="side-caption">{{ user.portal_profile.get_role_display|default:'Portal' }}</div><nav>
+<a href="{% url 'dashboard' %}">Overview</a>
+{% if user.portal_profile.role == 'admin' or user.portal_profile.role == 'smt' or user.portal_profile.role == 'teacher' %}<a href="{% url 'students' %}">{% if user.portal_profile.role == 'teacher' %}My classes{% else %}Students{% endif %}</a>{% endif %}
+{% if user.portal_profile.role == 'admin' or user.portal_profile.role == 'smt' or user.portal_profile.role == 'teacher' %}<a href="{% url 'teachers' %}">{% if user.portal_profile.role == 'teacher' %}My teaching assignments{% else %}Teacher assignments{% endif %}</a>{% endif %}
+{% if user.portal_profile.role != 'teacher' %}<a href="{% url 'programs' %}">Programs</a>{% endif %}
+<a href="{% url 'progress' %}">{% if user.portal_profile.role == 'student' %}My progress{% elif user.portal_profile.role == 'admin' %}Progress history{% else %}Student progress{% endif %}</a>
+{% if user.portal_profile.role == 'admin' %}<a href="{% url 'curriculum' %}">Grades &amp; subjects</a><a href="{% url 'access' %}">Access &amp; accounts</a><a href="{% url 'export_students' %}">Export student list</a>{% endif %}
+<a href="{% url 'password_change' %}">Change password</a></nav><div class="sidebar-foot">Local school network<br>Data stays on the portal PC</div></aside>
+<main class="content"><div class="heading"><div><p class="eyebrow">{{ portal_brand.school_name }} · PORTAL</p><h1>{% block heading %}School portal{% endblock %}</h1><p>{% block subtitle %}Your school workspace{% endblock %}</p></div><span class="role-pill">{{ user.portal_profile.get_role_display }}</span></div>
+{% if messages %}<div class="messages">{% for message in messages %}<div class="message {{ message.tags }}">{{ message }}</div>{% endfor %}</div>{% endif %}
+{% block content %}{% endblock %}<footer class="app-footer">Powered by <strong>saaiqSAS Student Portal</strong></footer></main></div>
+{% else %}{% block anonymous %}{% endblock %}{% endif %}
+</body></html>
