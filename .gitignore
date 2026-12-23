@@ -12,15 +12,20 @@ __pycache__/
 *.key
 secret_key.txt
 
-# Local database and backup data (never commit live school records)
+# Mutable local state removed by Factory reset: databases, settings, keys,
+# logs, branding uploads, and backups. These rules also exclude test data.
 *.sqlite3
 *.sqlite3-journal
 *.sqlite3-wal
 *.sqlite3-shm
 *.db
 *.db-journal
+*.log
+portal_settings.json
 data/**
 **/data/**
+**/backups/**
+**/branding/**
 !data/.gitkeep
 # This is public starter curriculum data, not a local database or school records.
 !source/portal/data/
