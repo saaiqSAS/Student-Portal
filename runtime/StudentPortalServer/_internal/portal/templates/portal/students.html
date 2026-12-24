@@ -11,6 +11,17 @@
     </form>
     {% if can_add %}<a class="primary" href="{% url 'student_add' %}">Add student</a>{% endif %}
   </div>
+  {% if can_import %}
+  <details class="csv-import">
+    <summary>Import or update students from CSV</summary>
+    <p class="muted">Use the exported student roster headers (including index, ID number, name, grade, class_name, and login_email). Existing records are matched by index, ID number, or login email; CSV dates must use YYYY-MM-DD. A temporary password is needed only for new login accounts.</p>
+    <form method="post" enctype="multipart/form-data" class="form-grid">
+      {% csrf_token %}<input type="hidden" name="action" value="import_students">
+      {{ import_form.as_p }}
+      <div class="wide"><button class="secondary" type="submit">Import CSV</button></div>
+    </form>
+  </details>
+  {% endif %}
   <div class="table-scroll">
     <table>
       <thead><tr><th>Index</th><th>Student</th><th>Grade / Class</th><th>Date of Birth</th><th>Status</th><th>Actions</th></tr></thead>
@@ -28,7 +39,7 @@
           <td><span class="status">{{ student.get_status_display }}</span></td>
           <td class="actions-cell">
             <a class="text-link" href="{% url 'student_detail' student.pk %}">View</a>
-            {% if role == 'admin' or role == 'smt' %}{% if not portal_year.read_only %} · <a class="text-link" href="{% url 'student_edit' student.pk %}">Edit</a>{% endif %} · <a class="text-link" href="{% url 'student_history' student.pk %}">History</a>{% endif %}
+            {% if role == 'admin' or role == 'smt' or role == 'student_affairs' %}{% if not portal_year.read_only %} · <a class="text-link" href="{% url 'student_edit' student.pk %}">Edit</a>{% endif %} · <a class="text-link" href="{% url 'student_history' student.pk %}">History</a>{% endif %}
           </td>
         </tr>
         {% empty %}

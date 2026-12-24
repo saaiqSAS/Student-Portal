@@ -15,7 +15,7 @@
     <div class="check-field"><label class="check-item">{{ form.promote_students }} {{ form.promote_students.label }}</label><span class="helptext">{{ form.promote_students.help_text }}</span>{{ form.promote_students.errors }}</div>
   </div>
   <div class="message warning rollover-note">
-    <b>{{ form.name.value|default:"The new year" }}</b> will become the current academic year. Students are copied as new records in the new year; the originals in <b>{{ source.name }}</b> stay unchanged and read-only. <b>Progress, progress history, and enrollment history are not carried over</b>, so every carried student starts with a clean progress record. Archived programs are never copied.
+    <b>{{ form.name.value|default:"The new year" }}</b> will become the current academic year. Classes and selected students are copied into the new year; the originals in <b>{{ source.name }}</b> stay unchanged and read-only. Promoted students start unassigned so their new class can be selected. <b>Progress, progress history, and enrollment history are not carried over</b>, so every carried student starts with a clean progress record. Archived programs are never copied.
   </div>
 </section>
 

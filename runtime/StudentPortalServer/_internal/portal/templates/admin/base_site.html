@@ -1,8 +1,13 @@
 {% extends "admin/base.html" %}
-{% load i18n %}
+{% load i18n static %}
 {% block title %}{{ title }} | {{ site_title|default:_('Student Portal administration') }}{% endblock %}
+{% block extrahead %}
+{% if portal_brand.favicon_ico_url %}<link rel="icon" type="image/x-icon" href="{{ portal_brand.favicon_ico_url }}">{% endif %}
+<link rel="icon" href="{{ portal_brand.favicon_url }}">
+<link rel="apple-touch-icon" href="{{ portal_brand.apple_touch_icon_url }}">
+{% endblock %}
 {% block branding %}
-<h1 id="site-name"><a href="{% url 'admin:index' %}">{{ site_header|default:_('Student Portal administration') }}</a></h1>
+<h1 id="site-name"><a href="{% url 'admin:index' %}"><img src="{% if portal_brand.logo_mark_url %}{{ portal_brand.logo_mark_url }}{% else %}{% static 'portal/icon-32.png' %}{% endif %}" alt="" width="30" height="30" style="vertical-align:middle;margin-right:8px;border-radius:6px;object-fit:contain">{{ site_header|default:_('Student Portal administration') }}</a></h1>
 {% endblock %}
 {% block nav-global %}{% endblock %}
 {% block extrastyle %}

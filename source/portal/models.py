@@ -1,4 +1,5 @@
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import models, transaction
 
 
@@ -47,6 +48,21 @@ class Subject(models.Model):
         return self.name
 
 
+class SchoolClass(models.Model):
+    year = models.ForeignKey(AcademicYear, on_delete=models.PROTECT, related_name="classes")
+    grade = models.ForeignKey(Grade, on_delete=models.PROTECT, related_name="school_classes")
+    name = models.CharField(max_length=80)
+
+    class Meta:
+        ordering = ["grade__sort_order", "grade__name", "name"]
+        constraints = [
+            models.UniqueConstraint(fields=["year", "grade", "name"], name="unique_school_class_per_year"),
+        ]
+
+    def __str__(self):
+        return f"{self.grade} {self.name}"
+
+
 class GradeSubject(models.Model):
     grade = models.ForeignKey(Grade, on_delete=models.PROTECT, related_name="curriculum")
     subject = models.ForeignKey(Subject, on_delete=models.PROTECT, related_name="grades")
@@ -63,12 +79,24 @@ class GradeSubject(models.Model):
 class Profile(models.Model):
     class Role(models.TextChoices):
         ADMIN = "admin", "Administrator"
-        SMT = "smt", "Senior Management"
+        SMT = "smt", "Senior Management Team"
         TEACHER = "teacher", "Teacher"
         STUDENT = "student", "Student"
+        STUDENT_AFFAIRS = "student_affairs", "Student Affairs"
+        HUMAN_RESOURCES = "human_resources", "Human Resources"
 
+    class SmtPosition(models.TextChoices):
+        PRINCIPAL = "principal", "Principal"
+        DEPUTY_PRINCIPAL = "deputy_principal", "Deputy Principal"
+        ADMINISTRATOR = "administrator", "Administrator"
+        LEADING_TEACHER = "leading_teacher", "Leading Teacher"
+
+    STAFF_ROLES = (Role.TEACHER, Role.SMT, Role.STUDENT_AFFAIRS, Role.HUMAN_RESOURCES)
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="portal_profile")
-    role = models.CharField(max_length=12, choices=Role.choices, default=Role.STUDENT)
+    role = models.CharField(max_length=20, choices=Role.choices, default=Role.STUDENT)
+    id_card_no = models.CharField("ID card number", max_length=80, blank=True)
+    smt_position = models.CharField(max_length=32, choices=SmtPosition.choices, blank=True)
+    administrative_office_staff = models.BooleanField(default=False)
     grades = models.ManyToManyField(Grade, blank=True, related_name="smt_profiles")
     subjects = models.ManyToManyField(Subject, blank=True, related_name="smt_profiles")
     must_change_password = models.BooleanField(default=False)
@@ -115,6 +143,9 @@ class Student(models.Model):
     leave_reason = models.CharField("Reason", max_length=500, blank=True)
     grade = models.ForeignKey(Grade, null=True, blank=True, on_delete=models.PROTECT, related_name="students")
     class_name = models.CharField("Class", max_length=80, blank=True)
+    classroom = models.ForeignKey(
+        SchoolClass, null=True, blank=True, on_delete=models.PROTECT, related_name="students",
+    )
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.ACTIVE)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -124,6 +155,33 @@ class Student(models.Model):
             models.UniqueConstraint(fields=["year", "index"], condition=~models.Q(index=""), name="unique_student_index_per_year"),
             models.UniqueConstraint(fields=["year", "user"], condition=models.Q(user__isnull=False), name="unique_student_user_per_year"),
         ]
+
+    def save(self, *args, **kwargs):
+        prior_class = self.classroom_id
+        prior_grade = self.grade_id
+        prior_name = self.class_name
+        if self.classroom_id:
+            classroom = self.classroom
+            if self.year_id and classroom.year_id != self.year_id:
+                raise ValidationError("A student can only be assigned to a class in the same academic year.")
+            self.grade_id = classroom.grade_id
+            self.class_name = classroom.name
+        elif self.year_id and self.grade_id and self.class_name.strip():
+            self.class_name = self.class_name.strip()
+            self.classroom, _ = SchoolClass.objects.get_or_create(
+                year_id=self.year_id, grade_id=self.grade_id, name=self.class_name,
+            )
+        elif not self.class_name.strip():
+            self.classroom = None
+            self.class_name = ""
+        else:
+            self.classroom = None
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None and (
+            prior_class != self.classroom_id or prior_grade != self.grade_id or prior_name != self.class_name
+        ):
+            kwargs["update_fields"] = set(update_fields) | {"classroom", "grade", "class_name"}
+        super().save(*args, **kwargs)
 
     @property
     def display_name(self):

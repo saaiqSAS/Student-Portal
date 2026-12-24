@@ -5,7 +5,8 @@ from django.core.exceptions import ValidationError
 from django.db.models import Q
 
 from .models import (
-    AcademicYear, Grade, GradeSubject, Profile, Progress, Student, Subject, TeachingAssignment,
+    AcademicYear, Grade, GradeSubject, Profile, Progress, SchoolClass, Student, Subject,
+    TeachingAssignment,
 )
 
 User = get_user_model()
@@ -83,9 +84,27 @@ class PasswordResetForm(forms.Form):
 
 
 class GradeForm(forms.ModelForm):
+    subjects = forms.ModelMultipleChoiceField(
+        queryset=Subject.objects.none(), required=False,
+        widget=forms.CheckboxSelectMultiple,
+        help_text="Choose the subjects offered to this grade.",
+    )
+
     class Meta:
         model = Grade
         fields = ["name", "key_stage", "sort_order"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["subjects"].queryset = Subject.objects.filter(active=True)
+
+    def save(self):
+        grade = super().save()
+        for subject in self.cleaned_data["subjects"]:
+            GradeSubject.objects.update_or_create(
+                grade=grade, subject=subject, defaults={"active": True},
+            )
+        return grade
 
 
 class SubjectForm(forms.ModelForm):
@@ -94,16 +113,21 @@ class SubjectForm(forms.ModelForm):
         fields = ["name", "code"]
 
 
-class GradeSubjectForm(forms.Form):
-    grade = forms.ModelChoiceField(queryset=Grade.objects.filter(active=True))
-    subject = forms.ModelChoiceField(queryset=Subject.objects.filter(active=True))
-    active = forms.BooleanField(required=False, initial=True)
+class GradeSubjectsForm(forms.Form):
+    subjects = forms.ModelMultipleChoiceField(
+        queryset=Subject.objects.none(), required=False,
+        widget=forms.CheckboxSelectMultiple, label="Subjects",
+    )
 
-    def save(self):
-        row, _ = GradeSubject.objects.get_or_create(grade=self.cleaned_data["grade"], subject=self.cleaned_data["subject"])
-        row.active = self.cleaned_data["active"]
-        row.save(update_fields=["active"])
-        return row
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["subjects"].queryset = Subject.objects.filter(active=True)
+
+    def save(self, grade):
+        for subject in self.cleaned_data["subjects"]:
+            GradeSubject.objects.update_or_create(
+                grade=grade, subject=subject, defaults={"active": True},
+            )
 
 
 class StudentForm(forms.ModelForm):
@@ -125,7 +149,7 @@ class StudentForm(forms.ModelForm):
             "index", "id_no", "date_of_birth", "full_name", "name_dhivehi", "sex",
             "parent_name", "parent_id_no", "parent_dob",
             "present_address", "permanent_address", "phone", "atoll", "island", "house",
-            "grade", "class_name", "registered_gr", "joined_on", "previous_school",
+            "classroom", "registered_gr", "joined_on", "previous_school",
             "transferred", "date_of_leave", "leave_reason", "status",
         ]
         widgets = {
@@ -140,12 +164,9 @@ class StudentForm(forms.ModelForm):
     def __init__(self, *args, year, **kwargs):
         super().__init__(*args, **kwargs)
         self.year = year
-        grades = Q(active=True)
-        if self.instance.pk and self.instance.grade_id:
-            grades |= Q(pk=self.instance.grade_id)
-        self.fields["grade"].queryset = Grade.objects.filter(grades).distinct()
-        self.fields["grade"].required = False
-        self.fields["grade"].empty_label = "Unassigned"
+        self.fields["classroom"].queryset = SchoolClass.objects.filter(year=year).select_related("grade")
+        self.fields["classroom"].required = False
+        self.fields["classroom"].empty_label = "Unassigned"
         self.has_linked_account = bool(self.instance.pk and self.instance.user_id)
 
     @property
@@ -192,6 +213,8 @@ class StudentForm(forms.ModelForm):
     def save(self, commit=True):
         student = super().save(commit=False)
         student.year = self.year
+        if not student.classroom_id:
+            student.class_name = ""
         create_login = bool(not self.has_linked_account and self.cleaned_data.get("account_email"))
         if not commit:
             return student
@@ -233,6 +256,186 @@ class TeachingAssignmentForm(forms.ModelForm):
         if grade and subject and not GradeSubject.objects.filter(grade=grade, subject=subject, active=True).exists():
             raise forms.ValidationError("That subject is not enabled for the selected grade.")
         return data
+
+
+class SchoolClassForm(forms.ModelForm):
+    class Meta:
+        model = SchoolClass
+        fields = ["grade", "name"]
+
+    def __init__(self, *args, year, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.year = year
+        grades = Q(active=True)
+        if self.instance.pk:
+            grades |= Q(pk=self.instance.grade_id)
+        self.fields["grade"].queryset = Grade.objects.filter(grades).distinct()
+
+    def clean_name(self):
+        name = " ".join(self.cleaned_data["name"].split())
+        grade = self.cleaned_data.get("grade")
+        if grade and SchoolClass.objects.filter(
+            year=self.year, grade=grade, name__iexact=name,
+        ).exclude(pk=self.instance.pk).exists():
+            raise forms.ValidationError("That class already exists for this grade and academic year.")
+        return name
+
+    def save(self, commit=True):
+        item = super().save(commit=False)
+        item.year = self.year
+        if commit:
+            item.save()
+        return item
+
+
+class ClassStudentForm(forms.Form):
+    students = forms.ModelMultipleChoiceField(
+        queryset=Student.objects.none(), required=True,
+        widget=forms.SelectMultiple(attrs={"size": 10}),
+        label="Students to add or move",
+    )
+
+    def __init__(self, *args, year, classroom, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["students"].queryset = Student.objects.filter(
+            year=year, status=Student.Status.ACTIVE,
+        ).exclude(classroom=classroom).select_related(
+            "grade", "classroom", "user",
+        ).order_by("grade__sort_order", "class_name", "full_name", "id")
+
+
+class ClassTeachingAssignmentForm(forms.Form):
+    teacher = forms.ModelChoiceField(queryset=User.objects.none())
+    subject = forms.ModelChoiceField(queryset=Subject.objects.none())
+
+    def __init__(self, *args, classroom, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.classroom = classroom
+        self.fields["teacher"].queryset = User.objects.filter(
+            portal_profile__role__in=(Profile.Role.TEACHER, Profile.Role.SMT),
+            is_active=True, is_superuser=False,
+        ).order_by("last_name", "first_name", "email")
+        self.fields["teacher"].label_from_instance = lambda user: (
+            user.get_full_name() or user.username
+        )
+        self.fields["subject"].queryset = Subject.objects.filter(
+            grades__grade=classroom.grade, grades__active=True, active=True,
+        ).distinct().order_by("name")
+
+    def clean(self):
+        data = super().clean()
+        subject = data.get("subject")
+        if subject and not GradeSubject.objects.filter(
+            grade=self.classroom.grade, subject=subject, active=True,
+        ).exists():
+            self.add_error("subject", "This subject is not active for this grade.")
+        return data
+
+
+class TeacherForm(forms.Form):
+    full_name = forms.CharField(max_length=150)
+    id_card_no = forms.CharField(label="ID card number", max_length=80)
+    email = forms.EmailField(max_length=150)
+    temporary_password = forms.CharField(widget=forms.PasswordInput, min_length=10)
+    administrative_office_staff = forms.BooleanField(
+        required=False, label="Administrative Office Staff",
+        help_text="Office staff are added to the Student Affairs list and do not need a grade, class, or subjects.",
+    )
+    classroom = forms.ModelChoiceField(
+        queryset=SchoolClass.objects.none(), label="Grade / class", required=False,
+    )
+    subjects = forms.ModelMultipleChoiceField(
+        queryset=Subject.objects.filter(active=True), widget=forms.CheckboxSelectMultiple, required=False,
+    )
+
+    def __init__(self, *args, year, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["classroom"].queryset = SchoolClass.objects.filter(
+            year=year,
+        ).select_related("grade")
+
+    def clean_email(self):
+        email = self.cleaned_data["email"].strip().lower()
+        if User.objects.filter(Q(username__iexact=email) | Q(email__iexact=email)).exists():
+            raise forms.ValidationError("An account with this email already exists.")
+        return email
+
+    def clean_full_name(self):
+        value = self.cleaned_data["full_name"].strip()
+        if not value:
+            raise forms.ValidationError("Enter the teacher's full name.")
+        return value
+
+    def clean_id_card_no(self):
+        value = self.cleaned_data["id_card_no"].strip()
+        if not value:
+            raise forms.ValidationError("Enter the teacher's ID card number.")
+        return value
+
+    def clean_email(self):
+        email = self.cleaned_data["email"].strip().lower()
+        if User.objects.filter(Q(username__iexact=email) | Q(email__iexact=email)).exists():
+            raise forms.ValidationError("An account with this email already exists.")
+        return email
+
+    def clean_temporary_password(self):
+        value = self.cleaned_data["temporary_password"]
+        validate_password(value)
+        return value
+
+    def clean(self):
+        data = super().clean()
+        if data.get("administrative_office_staff"):
+            return data
+        classroom = data.get("classroom")
+        subjects = data.get("subjects")
+        if not classroom:
+            self.add_error("classroom", "Choose a grade and class for a teacher.")
+        if not subjects:
+            self.add_error("subjects", "Choose at least one subject for a teacher.")
+        if classroom and subjects:
+            for subject in subjects:
+                if not GradeSubject.objects.filter(
+                    grade=classroom.grade, subject=subject, active=True,
+                ).exists():
+                    self.add_error("subjects", f"{subject} is not enabled for {classroom.grade}.")
+        return data
+
+
+class StaffRoleForm(forms.Form):
+    profile = forms.ModelChoiceField(
+        queryset=Profile.objects.none(), label="Existing teacher or staff member",
+    )
+    smt_position = forms.ChoiceField(
+        choices=Profile.SmtPosition.choices, label="SMT role", required=False,
+    )
+
+    def __init__(self, *args, include_smt_position=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["profile"].queryset = Profile.objects.filter(
+            role__in=Profile.STAFF_ROLES, user__is_active=True, user__is_superuser=False,
+        ).select_related("user").order_by("user__last_name", "user__first_name", "user__email")
+        self.fields["profile"].label_from_instance = lambda profile: (
+            f"{profile.user.get_full_name() or profile.user.username} - {profile.get_role_display()}"
+        )
+        if not include_smt_position:
+            self.fields.pop("smt_position")
+        else:
+            self.fields["smt_position"].required = True
+
+
+class CsvUploadForm(forms.Form):
+    file = forms.FileField()
+    temporary_password = forms.CharField(
+        required=False, widget=forms.PasswordInput, min_length=10,
+        help_text="Required only when the CSV creates new login accounts.",
+    )
+
+    def clean_temporary_password(self):
+        value = self.cleaned_data.get("temporary_password") or ""
+        if value:
+            validate_password(value)
+        return value
 
 
 class ProgramForm(forms.Form):

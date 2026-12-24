@@ -60,8 +60,8 @@ def brand_context(request):
     branding["logo_mark_url"] = "/brand/mark/" if branding["logo_mark"] else ""
     branding["logo_full_url"] = "/brand/full/" if branding["logo_full"] else ""
     branding["default_logo_url"] = static("portal/icon-512.png")
-    branding["favicon_url"] = static("portal/icon-32.png")
-    branding["favicon_ico_url"] = static("portal/favicon.ico")
-    branding["apple_touch_icon_url"] = static("portal/icon-512.png")
+    branding["favicon_url"] = branding["logo_mark_url"] or static("portal/icon-32.png")
+    branding["favicon_ico_url"] = "" if branding["logo_mark_url"] else static("portal/favicon.ico")
+    branding["apple_touch_icon_url"] = branding["logo_mark_url"] or static("portal/icon-512.png")
     branding["dark_color"] = "color-mix(in srgb, %s 78%%, black)" % branding["primary_color"]
     return {"portal_brand": branding}

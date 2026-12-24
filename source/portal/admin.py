@@ -1,7 +1,7 @@
 from django.contrib import admin
 from .models import (
     AcademicYear, AuditEvent, EnrollmentHistory, Grade, GradeSubject, Objective, Program,
-    ProgramGrade, Profile, Progress, ProgressEvent, Student, Subject, Task,
+    ProgramGrade, Profile, Progress, ProgressEvent, SchoolClass, Student, Subject, Task,
     TeachingAssignment,
 )
 
@@ -46,7 +46,20 @@ class TeachingAssignmentAdmin(admin.ModelAdmin):
     list_filter = ("year", "grade", "subject", "active")
 
 
-admin.site.register((Grade, GradeSubject, Objective, Profile, Progress, ProgressEvent,
+@admin.register(SchoolClass)
+class SchoolClassAdmin(admin.ModelAdmin):
+    list_display = ("name", "grade", "year")
+    list_filter = ("year", "grade")
+
+
+@admin.register(Profile)
+class ProfileAdmin(admin.ModelAdmin):
+    list_display = ("user", "role", "id_card_no", "must_change_password")
+    list_filter = ("role",)
+    search_fields = ("user__username", "user__email", "user__first_name", "user__last_name", "id_card_no")
+
+
+admin.site.register((Grade, GradeSubject, Objective, Progress, ProgressEvent,
                      Subject, Task, EnrollmentHistory, AuditEvent))
 admin.site.site_header = "Student Portal administration"
 admin.site.site_title = "Portal administration"

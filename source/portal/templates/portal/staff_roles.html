@@ -1,0 +1,69 @@
+{% extends 'portal/base.html' %}
+{% block heading %}{% if is_admin %}Staff role lists{% else %}Senior Management Team list{% endif %}{% endblock %}
+{% block subtitle %}Assign portal access to existing staff in the master directory.{% endblock %}
+{% block content %}
+<section class="panel" id="smt-list">
+  <h2>Senior Management Team list</h2>
+  <p class="muted">Select an existing staff member and their SMT position. Members without an existing scope receive all active grades and subjects.</p>
+  <form method="post" class="stack-form">
+    {% csrf_token %}<input type="hidden" name="action" value="assign_smt">
+    {{ smt_form.as_p }}
+    <button class="primary" type="submit">Add to SMT list</button>
+  </form>
+  <div class="table-scroll">
+    <table class="list-table"><thead><tr><th>SMT member</th><th>Position</th><th>Email</th><th>Action</th></tr></thead><tbody>
+    {% for profile in smt_rows %}
+    <tr>
+      <td>{{ profile.user.get_full_name|default:profile.user.username }}</td>
+      <td>{{ profile.get_smt_position_display|default:'—' }}</td>
+      <td>{{ profile.user.email|default:profile.user.username }}</td>
+      <td><form method="post" onsubmit="return confirm('Remove this person from the SMT list? Their role will return to Teacher.');">{% csrf_token %}<input type="hidden" name="action" value="remove_smt"><input type="hidden" name="profile" value="{{ profile.pk }}"><button class="link-danger" type="submit">Return to Teacher list</button></form></td>
+    </tr>
+    {% empty %}<tr><td colspan="4" class="empty">No SMT members have been assigned.</td></tr>{% endfor %}
+    </tbody></table>
+  </div>
+</section>
+{% if is_admin %}
+<section class="panel" id="student-affairs-list">
+  <h2>Student Affairs list</h2>
+  <p class="muted">Student Affairs members can manage student records and classes, but not staff or administrator lists.</p>
+  <form method="post" class="stack-form">
+    {% csrf_token %}<input type="hidden" name="action" value="assign_student_affairs">
+    {{ affairs_form.as_p }}
+    <button class="primary" type="submit">Add to Student Affairs list</button>
+  </form>
+  <div class="table-scroll">
+    <table class="list-table"><thead><tr><th>Staff member</th><th>Type</th><th>Email</th><th>Action</th></tr></thead><tbody>
+    {% for profile in affairs_rows %}
+    <tr>
+      <td>{{ profile.user.get_full_name|default:profile.user.username }}</td>
+      <td>{% if profile.administrative_office_staff %}Administrative Office Staff{% else %}Student Affairs{% endif %}</td>
+      <td>{{ profile.user.email|default:profile.user.username }}</td>
+      <td><form method="post" onsubmit="return confirm('Remove this person from the Student Affairs list? Their role will return to Teacher.');">{% csrf_token %}<input type="hidden" name="action" value="remove_student_affairs"><input type="hidden" name="profile" value="{{ profile.pk }}"><button class="link-danger" type="submit">Return to Teacher list</button></form></td>
+    </tr>
+    {% empty %}<tr><td colspan="4" class="empty">No Student Affairs members have been assigned.</td></tr>{% endfor %}
+    </tbody></table>
+  </div>
+</section>
+<section class="panel" id="human-resources-list">
+  <h2>Human Resources list</h2>
+  <p class="muted">Human Resources members can maintain the teacher directory and SMT list only.</p>
+  <form method="post" class="stack-form">
+    {% csrf_token %}<input type="hidden" name="action" value="assign_human_resources">
+    {{ human_resources_form.as_p }}
+    <button class="primary" type="submit">Add to Human Resources list</button>
+  </form>
+  <div class="table-scroll">
+    <table class="list-table"><thead><tr><th>Staff member</th><th>Email</th><th>Action</th></tr></thead><tbody>
+    {% for profile in human_resources_rows %}
+    <tr>
+      <td>{{ profile.user.get_full_name|default:profile.user.username }}</td>
+      <td>{{ profile.user.email|default:profile.user.username }}</td>
+      <td><form method="post" onsubmit="return confirm('Remove this person from the Human Resources list? Their role will return to Teacher.');">{% csrf_token %}<input type="hidden" name="action" value="remove_human_resources"><input type="hidden" name="profile" value="{{ profile.pk }}"><button class="link-danger" type="submit">Return to Teacher list</button></form></td>
+    </tr>
+    {% empty %}<tr><td colspan="3" class="empty">No Human Resources members have been assigned.</td></tr>{% endfor %}
+    </tbody></table>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

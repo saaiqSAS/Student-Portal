@@ -1,0 +1,62 @@
+{% extends 'portal/base.html' %}
+{% block heading %}Teachers{% endblock %}
+{% block subtitle %}Staff master directory and year-specific teaching assignments · Academic year {{ year.name }}.{% endblock %}
+{% block content %}
+{% if can_manage %}
+<div class="two-col">
+  <section class="panel">
+    <h2>Add a teacher</h2>
+    <form method="post" class="stack-form">
+      {% csrf_token %}<input type="hidden" name="action" value="add_teacher">
+      <p>{{ teacher_form.full_name.label_tag }}{{ teacher_form.full_name }}{{ teacher_form.full_name.errors }}</p>
+      <p>{{ teacher_form.id_card_no.label_tag }}{{ teacher_form.id_card_no }}{{ teacher_form.id_card_no.errors }}</p>
+      <p>{{ teacher_form.email.label_tag }}{{ teacher_form.email }}{{ teacher_form.email.errors }}</p>
+      <p>{{ teacher_form.temporary_password.label_tag }}{{ teacher_form.temporary_password }}{{ teacher_form.temporary_password.errors }}</p>
+      <p>{{ teacher_form.administrative_office_staff }}{{ teacher_form.administrative_office_staff.label_tag }}{{ teacher_form.administrative_office_staff.help_text }}</p>
+      <div id="teaching-fields">
+        {% if not has_classes %}<p class="muted">Add a class under Classes before creating a teacher assignment.</p>{% endif %}
+        <p>{{ teacher_form.classroom.label_tag }}{{ teacher_form.classroom }}{{ teacher_form.classroom.errors }}</p>
+        <p>{{ teacher_form.subjects.label_tag }}{{ teacher_form.subjects }}{{ teacher_form.subjects.errors }}</p>
+      </div>
+      <button class="primary" type="submit">Add staff member</button>
+    </form>
+    <p class="small muted">The teacher must change the temporary password after their first sign-in.</p>
+    <script>
+      (function () {
+        var checkbox = document.getElementById("id_administrative_office_staff");
+        var fields = document.getElementById("teaching-fields");
+        function toggleTeachingFields() { fields.hidden = checkbox.checked; }
+        checkbox.addEventListener("change", toggleTeachingFields);
+        toggleTeachingFields();
+      }());
+    </script>
+  </section>
+  <section class="panel">
+    <h2>Import or update teachers from CSV</h2>
+    <p class="muted">Headers: email, full_name, id_card_no, grade, class_name, subjects. Separate multiple subjects with |. Subjects must be enabled for the selected grade. Existing accounts are matched by email; new accounts need a temporary password.</p>
+    <form method="post" enctype="multipart/form-data" class="stack-form">
+      {% csrf_token %}<input type="hidden" name="action" value="import_teachers">
+      {{ import_form.as_p }}
+      <button class="secondary" type="submit">Import CSV</button>
+    </form>
+  </section>
+</div>
+{% endif %}
+<section class="panel">
+  <h2>Staff master list · {{ year.name }}</h2>
+  <div class="table-scroll">
+    <table class="list-table"><thead><tr><th>Staff member</th><th>Portal role</th><th>ID card number</th><th>Email</th><th>Account</th><th>Grade / class / subjects</th></tr></thead><tbody>
+    {% for row in teacher_rows %}
+    <tr>
+      <td>{{ row.profile.user.get_full_name|default:row.profile.user.username }}</td>
+      <td>{{ row.profile.get_role_display }}{% if row.profile.administrative_office_staff %} · Administrative Office Staff{% endif %}{% if row.profile.smt_position %} · {{ row.profile.get_smt_position_display }}{% endif %}</td>
+      <td>{{ row.profile.id_card_no|default:'—' }}</td>
+      <td>{{ row.profile.user.email|default:row.profile.user.username }}</td>
+      <td>{% if row.profile.user.is_active %}Active{% else %}Inactive{% endif %}</td>
+      <td>{% for item in row.assignments %}{{ item.grade }} {{ item.class_name }} · {{ item.subject }}{% if not forloop.last %}<br>{% endif %}{% empty %}No assignments in this year{% endfor %}</td>
+    </tr>
+    {% empty %}<tr><td colspan="6" class="empty">No staff accounts have been created.</td></tr>{% endfor %}
+    </tbody></table>
+  </div>
+</section>
+{% endblock %}

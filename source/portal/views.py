@@ -1,6 +1,7 @@
 import csv
 import io
 import json
+import re
 import shutil
 import sqlite3
 from datetime import date
@@ -12,9 +13,10 @@ from django.contrib.auth import get_user_model, login, update_session_auth_hash
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.forms import PasswordChangeForm
 from django.contrib.auth.views import LoginView
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.validators import validate_email
 from django.db import IntegrityError, connections, transaction
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -22,13 +24,15 @@ from django.views.decorators.http import require_http_methods, require_POST
 
 from .branding import load_branding
 from .forms import (
-    AcademicYearForm, AccountForm, CsvImportForm, GradeForm, GradeSubjectForm, InitialAdminForm,
-    PasswordResetForm, ProgramForm, RoleUpdateForm, SmtScopeForm, StudentForm, SubjectForm,
-    TeachingAssignmentForm,
+    AcademicYearForm, AccountForm, ClassStudentForm, ClassTeachingAssignmentForm,
+    CsvImportForm, CsvUploadForm, GradeForm, GradeSubjectsForm, InitialAdminForm,
+    PasswordResetForm, ProgramForm, RoleUpdateForm, SchoolClassForm, SmtScopeForm,
+    StaffRoleForm, StudentForm, SubjectForm, TeacherForm, TeachingAssignmentForm,
 )
 from .models import (
     AcademicYear, AuditEvent, EnrollmentHistory, Grade, GradeSubject, Objective, Program,
-    ProgramGrade, Profile, Progress, ProgressEvent, Student, Subject, Task, TeachingAssignment,
+    ProgramGrade, Profile, Progress, ProgressEvent, SchoolClass, Student, Subject, Task,
+    TeachingAssignment,
 )
 from .years import (
     current_active_year, current_view_year, force_current_view, get_active_year, is_admin_user,
@@ -36,6 +40,323 @@ from .years import (
 )
 
 User = get_user_model()
+
+
+class CsvImportError(ValueError):
+    pass
+
+
+def _csv_rows(upload):
+    try:
+        raw = upload.read().decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise CsvImportError("CSV files must use UTF-8 encoding.") from exc
+    reader = csv.DictReader(io.StringIO(raw), strict=True)
+    if not reader.fieldnames:
+        raise CsvImportError("The CSV file needs a header row.")
+    reader.fieldnames = [str(name or "").strip().lower() for name in reader.fieldnames]
+    if len(set(reader.fieldnames)) != len(reader.fieldnames):
+        raise CsvImportError("The CSV file has duplicate column names.")
+    try:
+        rows = list(reader)
+    except csv.Error as exc:
+        raise CsvImportError(f"Could not parse the CSV file: {exc}") from exc
+    return reader.fieldnames, rows
+
+
+def _csv_value(row, *keys):
+    for key in keys:
+        if key in row and row[key] is not None:
+            return str(row[key]).strip()
+    return ""
+
+
+def _parse_csv_date(value, label, line):
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise CsvImportError(f"Row {line}: {label} must use YYYY-MM-DD.") from exc
+
+
+STUDENT_CSV_FIELDS = {
+    "index": ("index",),
+    "id_no": ("id_no_birth_cert_no", "id_no"),
+    "date_of_birth": ("date_of_birth", "dob"),
+    "full_name": ("name", "full_name", "fullname"),
+    "name_dhivehi": ("name_dhivehi",),
+    "parent_name": ("parent_name",),
+    "parent_id_no": ("parent_id_no",),
+    "parent_dob": ("parent_dob",),
+    "present_address": ("present_address",),
+    "permanent_address": ("permanent_address",),
+    "sex": ("sex",),
+    "phone": ("tel", "phone", "contact_number"),
+    "previous_school": ("previous_school",),
+    "joined_on": ("admission_date", "joined_on"),
+    "house": ("house",),
+    "atoll": ("atoll",),
+    "island": ("island",),
+    "field_01": ("01", "field_01"),
+    "field_02": ("02", "field_02"),
+    "field_03": ("03", "field_03"),
+    "field_04": ("04", "field_04"),
+    "registered_gr": ("registered_gr",),
+    "transferred": ("transferred",),
+    "date_of_leave": ("date_of_leave",),
+    "leave_reason": ("reason", "leave_reason"),
+    "status": ("status",),
+}
+
+
+def _student_for_import(row, year, line):
+    matches = []
+    index = _csv_value(row, "index")
+    id_no = _csv_value(row, "id_no_birth_cert_no", "id_no")
+    email = _csv_value(row, "login_email", "email").lower()
+    if index:
+        matches.extend(Student.objects.filter(year=year, index__iexact=index))
+    if id_no:
+        matches.extend(Student.objects.filter(year=year, id_no__iexact=id_no))
+    user = None
+    if email:
+        user = User.objects.filter(Q(username__iexact=email) | Q(email__iexact=email)).first()
+        if user:
+            matches.extend(Student.objects.filter(year=year, user=user))
+    distinct = {student.pk: student for student in matches}
+    if len(distinct) > 1:
+        raise CsvImportError(f"Row {line}: index, ID number, and email identify different students.")
+    return (next(iter(distinct.values())) if distinct else None), user, email
+
+
+def import_students_csv(upload, year, actor, temporary_password=""):
+    fieldnames, rows = _csv_rows(upload)
+    headers = set(fieldnames)
+    if not headers.intersection({"index", "id_no", "id_no_birth_cert_no", "login_email", "email"}):
+        raise CsvImportError("Include at least one identity column: index, ID number, or login_email.")
+    imported = 0
+    with transaction.atomic():
+        for line, raw_row in enumerate(rows, 2):
+            row = {str(key or "").strip().lower(): value for key, value in raw_row.items() if key is not None}
+            if not any(str(value or "").strip() for value in row.values()):
+                continue
+            student, user, email = _student_for_import(row, year, line)
+            if email:
+                try:
+                    validate_email(email)
+                except ValidationError as exc:
+                    raise CsvImportError(f"Row {line}: login email is invalid.") from exc
+            values = {}
+            for field, aliases in STUDENT_CSV_FIELDS.items():
+                if not any(alias in headers for alias in aliases):
+                    continue
+                value = _csv_value(row, *aliases)
+                if field in {"date_of_birth", "parent_dob", "joined_on", "date_of_leave"}:
+                    value = _parse_csv_date(value, field.replace("_", " "), line)
+                elif field == "sex":
+                    if value.lower() in {"male", "m"}:
+                        value = Student.Sex.MALE
+                    elif value.lower() in {"female", "f"}:
+                        value = Student.Sex.FEMALE
+                    elif value:
+                        raise CsvImportError(f"Row {line}: sex must be Male, Female, M, or F.")
+                elif field == "status":
+                    if value:
+                        normalized = value.lower().replace("_", " ")
+                        if normalized in {"active"}:
+                            value = Student.Status.ACTIVE
+                        elif normalized in {"left", "left school"}:
+                            value = Student.Status.LEFT
+                        else:
+                            raise CsvImportError(f"Row {line}: status must be Active or Left school.")
+                    elif student:
+                        continue
+                    else:
+                        continue
+                values[field] = value
+            name = values.get("full_name", "")
+            if not name:
+                name = " ".join(filter(None, (
+                    _csv_value(row, "first_name"), _csv_value(row, "last_name"),
+                )))
+                if name:
+                    values["full_name"] = name
+            if student is None and not values.get("full_name"):
+                raise CsvImportError(f"Row {line}: a student name is required for new records.")
+            if student is None and not (values.get("index") or values.get("id_no") or email):
+                raise CsvImportError(f"Row {line}: a new student needs an index, ID number, or login email.")
+            for field, value in values.items():
+                max_length = Student._meta.get_field(field).max_length
+                if max_length and isinstance(value, str) and len(value) > max_length:
+                    raise CsvImportError(f"Row {line}: {field.replace('_', ' ')} is too long (max {max_length}).")
+            grade_name = _csv_value(row, "grade")
+            if "grade" in headers:
+                grade = Grade.objects.filter(name__iexact=grade_name).first() if grade_name else None
+                if grade_name and not grade:
+                    raise CsvImportError(f"Row {line}: grade '{grade_name}' does not exist.")
+                values["grade"] = grade
+            if "grade" in headers and "class_name" in headers:
+                class_name = " ".join(_csv_value(row, "class_name").split())
+                grade = values.get("grade")
+                if class_name and grade:
+                    classroom, _ = SchoolClass.objects.get_or_create(
+                        year=year, grade=grade, name=class_name,
+                    )
+                    values["classroom"] = classroom
+                elif class_name:
+                    raise CsvImportError(f"Row {line}: select a grade for class '{class_name}'.")
+                else:
+                    values["classroom"] = None
+                    values["class_name"] = ""
+            elif "grade" in headers and student and student.classroom_id and values["grade"] != student.classroom.grade:
+                values["classroom"] = None
+                values["class_name"] = ""
+            if email:
+                if user and user.portal_profile.role != Profile.Role.STUDENT:
+                    raise CsvImportError(f"Row {line}: {email} belongs to a non-student account.")
+                if not user and not temporary_password:
+                    raise CsvImportError(
+                        f"Row {line}: {email} is a new login and requires a temporary password."
+                    )
+                if not user:
+                    name_parts = (values.get("full_name") or email).split(maxsplit=1)
+                    user = User.objects.create_user(
+                        username=email, email=email, first_name=name_parts[0],
+                        last_name=name_parts[1] if len(name_parts) > 1 else "",
+                        password=temporary_password,
+                    )
+                    user.portal_profile.role = Profile.Role.STUDENT
+                    user.portal_profile.must_change_password = True
+                    user.portal_profile.save()
+                if student and student.user_id and student.user_id != user.pk:
+                    raise CsvImportError(f"Row {line}: login email belongs to a different student.")
+            if student is None:
+                student = Student(year=year, user=user)
+            elif user and not student.user_id:
+                student.user = user
+            previous = None
+            if student.pk:
+                previous = (
+                    student.grade_id, student.class_name, student.joined_on, student.status,
+                    student.grade.name if student.grade_id else "",
+                )
+            for field, value in values.items():
+                setattr(student, field, value)
+            student.year = year
+            student.save()
+            if previous and previous[:4] != (
+                student.grade_id, student.class_name, student.joined_on, student.status,
+            ):
+                EnrollmentHistory.objects.create(
+                    student=student, grade_name=previous[4], class_name=previous[1],
+                    joined_on=previous[2], status=previous[3], changed_by=actor,
+                )
+            if student.user_id:
+                account = student.user
+                parts = student.full_name.split(maxsplit=1)
+                first = parts[0] if parts else ""
+                last = parts[1] if len(parts) > 1 else ""
+                if account.first_name != first or account.last_name != last:
+                    account.first_name = first
+                    account.last_name = last
+                    account.save(update_fields=["first_name", "last_name"])
+            imported += 1
+    audit(actor, "student.csv_import", "Student", details=f"rows={imported}; year={year.name}")
+    return imported
+
+
+def import_teachers_csv(upload, year, actor, temporary_password=""):
+    fieldnames, rows = _csv_rows(upload)
+    required = {"email", "full_name", "id_card_no", "grade", "class_name", "subjects"}
+    missing = required.difference(fieldnames)
+    if missing:
+        raise CsvImportError("Teacher CSV is missing columns: " + ", ".join(sorted(missing)) + ".")
+    imported = 0
+    desired_assignments = {}
+    with transaction.atomic():
+        for line, raw_row in enumerate(rows, 2):
+            row = {str(key or "").strip().lower(): value for key, value in raw_row.items() if key is not None}
+            email = _csv_value(row, "email").lower()
+            full_name = _csv_value(row, "full_name", "fullname")
+            id_card_no = _csv_value(row, "id_card_no")
+            grade_name = _csv_value(row, "grade")
+            class_name = " ".join(_csv_value(row, "class_name").split())
+            subject_names = [
+                value.strip() for value in re.split(r"[|;,]", _csv_value(row, "subjects")) if value.strip()
+            ]
+            if not any((email, full_name, id_card_no, grade_name, class_name, subject_names)):
+                continue
+            if not email or not full_name or not id_card_no or not grade_name or not class_name or not subject_names:
+                raise CsvImportError(
+                    f"Row {line}: email, full_name, id_card_no, grade, class_name, and at least one subject are required."
+                )
+            fields_and_limits = (
+                ("email", email, 150), ("full_name", full_name, 150),
+                ("id_card_no", id_card_no, 80), ("class_name", class_name, 80),
+            )
+            for field, value, max_length in fields_and_limits:
+                if len(value) > max_length:
+                    raise CsvImportError(f"Row {line}: {field.replace('_', ' ')} is too long (max {max_length}).")
+            try:
+                validate_email(email)
+            except ValidationError as exc:
+                raise CsvImportError(f"Row {line}: email is invalid.") from exc
+            user = User.objects.filter(Q(username__iexact=email) | Q(email__iexact=email)).first()
+            if user and user.portal_profile.role not in Profile.STAFF_ROLES:
+                raise CsvImportError(f"Row {line}: {email} belongs to a non-teacher account.")
+            if not user and not temporary_password:
+                raise CsvImportError(
+                    f"Row {line}: {email} is a new login and requires a temporary password."
+                )
+            grade = Grade.objects.filter(name__iexact=grade_name, active=True).first()
+            if not grade:
+                raise CsvImportError(f"Row {line}: active grade '{grade_name}' does not exist.")
+            classroom, _ = SchoolClass.objects.get_or_create(year=year, grade=grade, name=class_name)
+            subjects = []
+            for subject_name in subject_names:
+                subject = Subject.objects.filter(
+                    Q(name__iexact=subject_name) | Q(code__iexact=subject_name), active=True,
+                ).first()
+                if not subject or not GradeSubject.objects.filter(
+                    grade=grade, subject=subject, active=True,
+                ).exists():
+                    raise CsvImportError(
+                        f"Row {line}: '{subject_name}' is not an active subject for {grade}."
+                    )
+                subjects.append(subject)
+            parts = full_name.split(maxsplit=1)
+            if not user:
+                user = User.objects.create_user(
+                    username=email, email=email, first_name=parts[0],
+                    last_name=parts[1] if len(parts) > 1 else "",
+                    password=temporary_password,
+                )
+                user.portal_profile.role = Profile.Role.TEACHER
+                user.portal_profile.must_change_password = True
+            else:
+                user.first_name = parts[0]
+                user.last_name = parts[1] if len(parts) > 1 else ""
+                user.save(update_fields=["first_name", "last_name"])
+            profile = user.portal_profile
+            profile.id_card_no = id_card_no
+            profile.save()
+            desired_assignments.setdefault(user.pk, set()).update(
+                (grade.pk, subject.pk, classroom.name) for subject in subjects
+            )
+            imported += 1
+        for user_id, assignments in desired_assignments.items():
+            TeachingAssignment.objects.filter(
+                year=year, teacher_id=user_id, active=True,
+            ).update(active=False)
+            for grade_id, subject_id, class_name in assignments:
+                TeachingAssignment.objects.update_or_create(
+                    year=year, teacher_id=user_id, grade_id=grade_id, subject_id=subject_id,
+                    class_name=class_name,
+                    defaults={"active": True, "assigned_by": actor},
+                )
+    audit(actor, "teacher.csv_import", "User", details=f"rows={imported}; year={year.name}")
+    return imported
 
 
 def brand_image(request, variant):
@@ -134,6 +455,8 @@ def student_allowed(user, student):
         return student.year_id == active.pk and scope_students(user, active).filter(pk=student.pk).exists()
     if role == Profile.Role.TEACHER:
         return student.year_id == active.pk and teacher_students(user, active).filter(pk=student.pk).exists()
+    if role == Profile.Role.STUDENT_AFFAIRS:
+        return student.year_id == active.pk
     return role == Profile.Role.STUDENT and student.user_id == user.id
 
 
@@ -188,7 +511,9 @@ def dashboard(request):
         year = current_view_year(request)
         context.update({
             "students_count": Student.objects.filter(year=year, status=Student.Status.ACTIVE).count(),
-            "teachers_count": Profile.objects.filter(role=Profile.Role.TEACHER, user__is_active=True).count(),
+            "staff_count": Profile.objects.filter(
+                role__in=Profile.STAFF_ROLES, user__is_active=True,
+            ).count(),
             "programs_count": Program.objects.filter(year=year, status=Program.Status.ACTIVE).count(),
             "progress_count": Progress.objects.filter(student__year=year).count(),
             "recent_events": ProgressEvent.objects.filter(student__year=year).select_related(
@@ -202,6 +527,15 @@ def dashboard(request):
         students = teacher_students(request.user, active).filter(status=Student.Status.ACTIVE)
         context.update({"students_count": students.count(), "assignments": TeachingAssignment.objects.filter(teacher=request.user, active=True, year=active),
                         "progress_count": Progress.objects.filter(student__in=students, task__objective__program_grade__program__in=programs_for(request.user, active)).count()})
+    elif role == Profile.Role.STUDENT_AFFAIRS:
+        context["students_count"] = Student.objects.filter(year=active).count()
+    elif role == Profile.Role.HUMAN_RESOURCES:
+        context["staff_count"] = Profile.objects.filter(
+            role__in=Profile.STAFF_ROLES, user__is_active=True,
+        ).count()
+        context["smt_count"] = Profile.objects.filter(
+            role=Profile.Role.SMT, user__is_active=True,
+        ).count()
     else:
         student = student_for(request.user, active)
         context.update({"student": student, "programs": programs_for(request.user, active),
@@ -210,11 +544,31 @@ def dashboard(request):
 
 
 @login_required
+@require_POST
+def preview_sidebar_role(request):
+    if role_of(request.user) != Profile.Role.ADMIN:
+        raise PermissionDenied("Administrator access required.")
+    role = request.POST.get("role", "")
+    allowed_roles = {value for value, _ in Profile.Role.choices}
+    if role in ("", Profile.Role.ADMIN):
+        request.session.pop("portal_sidebar_preview", None)
+    elif role in allowed_roles:
+        request.session["portal_sidebar_preview"] = role
+    else:
+        raise PermissionDenied("Unknown sidebar preview role.")
+    return redirect("dashboard")
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
 def students(request):
     role = role_of(request.user)
     active = current_active_year(request)
+    year = current_view_year(request) if role == Profile.Role.ADMIN else active
     if role == Profile.Role.ADMIN:
-        rows = Student.objects.select_related("user", "grade", "year").filter(year=current_view_year(request))
+        rows = Student.objects.select_related("user", "grade", "year").filter(year=year)
+    elif role == Profile.Role.STUDENT_AFFAIRS:
+        rows = Student.objects.select_related("user", "grade", "year").filter(year=active)
     elif role == Profile.Role.SMT:
         rows = scope_students(request.user, active).select_related("user", "grade", "year").filter(status=Student.Status.ACTIVE)
     elif role == Profile.Role.TEACHER:
@@ -229,14 +583,37 @@ def students(request):
             Q(parent_name__icontains=query) | Q(user__first_name__icontains=query) |
             Q(user__last_name__icontains=query) | Q(user__email__icontains=query) | Q(user__username__icontains=query)
         )
-    can_add = role == Profile.Role.ADMIN and not view_is_past(request)
-    return render(request, "portal/students.html", {"students": rows, "role": role, "query": query, "can_add": can_add})
+    read_only = role == Profile.Role.ADMIN and year.pk != active.pk
+    can_manage = role in (Profile.Role.ADMIN, Profile.Role.STUDENT_AFFAIRS) and not read_only
+    import_form = CsvUploadForm()
+    if request.method == "POST":
+        if not can_manage:
+            raise PermissionDenied("Archived academic years are read-only." if read_only else "You cannot import student records.")
+        if request.POST.get("action") != "import_students":
+            raise PermissionDenied("Unknown student action.")
+        import_form = CsvUploadForm(request.POST, request.FILES)
+        if import_form.is_valid():
+            try:
+                count = import_students_csv(
+                    import_form.cleaned_data["file"], year, request.user,
+                    import_form.cleaned_data["temporary_password"],
+                )
+            except CsvImportError as exc:
+                import_form.add_error("file", str(exc))
+            else:
+                messages.success(request, f"Imported or updated {count} student record(s) in {year.name}.")
+                return redirect("students")
+    return render(request, "portal/students.html", {
+        "students": rows, "role": role, "query": query, "can_add": can_manage,
+        "can_import": can_manage, "import_form": import_form, "year": year,
+    })
 
 
 @login_required
 @require_http_methods(["GET", "POST"])
 def student_add(request):
-    is_admin(request.user)
+    if role_of(request.user) not in (Profile.Role.ADMIN, Profile.Role.STUDENT_AFFAIRS):
+        raise PermissionDenied("Administrator or Student Affairs access required.")
     year = get_active_year()
     force_current_view(request)
     form = StudentForm(request.POST or None, year=year)
@@ -254,14 +631,18 @@ def student_detail(request, pk):
     student = get_object_or_404(Student.objects.select_related("grade", "user", "year"), pk=pk)
     if not student_allowed(request.user, student):
         raise PermissionDenied("Student is outside your scope.")
-    can_edit = student.year_id == get_active_year().pk and role_of(request.user) in (Profile.Role.ADMIN, Profile.Role.SMT)
+    can_edit = student.year_id == get_active_year().pk and role_of(request.user) in (
+        Profile.Role.ADMIN, Profile.Role.SMT, Profile.Role.STUDENT_AFFAIRS,
+    )
     return render(request, "portal/student_detail.html", {"student": student, "can_edit": can_edit})
 
 
 @login_required
 @require_http_methods(["GET", "POST"])
 def student_edit(request, pk):
-    is_smt_or_admin(request.user)
+    role = role_of(request.user)
+    if role not in (Profile.Role.ADMIN, Profile.Role.SMT, Profile.Role.STUDENT_AFFAIRS):
+        raise PermissionDenied("Administrator, Senior Management, or Student Affairs access required.")
     active = get_active_year()
     student = get_object_or_404(Student.objects.select_related("grade", "user", "year"), pk=pk)
     if not student_allowed(request.user, student):
@@ -274,12 +655,13 @@ def student_edit(request, pk):
     old_grade, old_class, old_joined, old_status = student.grade, student.class_name, student.joined_on, student.status
     form = StudentForm(request.POST or None, instance=student, year=student.year)
     if request.method == "POST" and form.is_valid():
-        next_grade = form.cleaned_data["grade"]
-        if role_of(request.user) == Profile.Role.SMT and next_grade and not request.user.portal_profile.grades.filter(pk=next_grade.pk).exists():
-            form.add_error("grade", "That grade is outside your SMT scope.")
+        next_class = form.cleaned_data["classroom"]
+        if role == Profile.Role.SMT and next_class and not request.user.portal_profile.grades.filter(pk=next_class.grade_id).exists():
+            form.add_error("classroom", "That grade is outside your SMT scope.")
         else:
             with transaction.atomic():
-                changed = (old_grade != next_grade or old_class != (form.cleaned_data.get("class_name") or "") or
+                changed = (old_grade != (next_class.grade if next_class else None) or
+                           old_class != (next_class.name if next_class else "") or
                            old_joined != form.cleaned_data.get("joined_on") or old_status != form.cleaned_data.get("status"))
                 if changed:
                     EnrollmentHistory.objects.create(student=student, grade_name=old_grade.name if old_grade else "",
@@ -342,9 +724,365 @@ def teachers(request):
 
 @login_required
 @require_http_methods(["GET", "POST"])
+def teacher_directory(request):
+    role = role_of(request.user)
+    if role not in (Profile.Role.ADMIN, Profile.Role.HUMAN_RESOURCES):
+        raise PermissionDenied("Administrator or Human Resources access required.")
+    active = current_active_year(request)
+    year = current_view_year(request) if role == Profile.Role.ADMIN else active
+    read_only = role == Profile.Role.ADMIN and year.pk != active.pk
+    can_manage = role == Profile.Role.HUMAN_RESOURCES or not read_only
+    teacher_form = TeacherForm(year=active)
+    import_form = CsvUploadForm()
+    if request.method == "POST":
+        if not can_manage:
+            raise PermissionDenied("Archived academic years are read-only.")
+        action = request.POST.get("action")
+        if action == "add_teacher":
+            teacher_form = TeacherForm(request.POST, year=active)
+            if teacher_form.is_valid():
+                data = teacher_form.cleaned_data
+                first, _, last = data["full_name"].strip().partition(" ")
+                with transaction.atomic():
+                    user = User.objects.create_user(
+                        username=data["email"], email=data["email"],
+                        first_name=first, last_name=last,
+                        password=data["temporary_password"],
+                    )
+                    profile = user.portal_profile
+                    office_staff = data["administrative_office_staff"]
+                    profile.role = (
+                        Profile.Role.STUDENT_AFFAIRS if office_staff else Profile.Role.TEACHER
+                    )
+                    profile.id_card_no = data["id_card_no"].strip()
+                    profile.administrative_office_staff = office_staff
+                    profile.must_change_password = True
+                    profile.save()
+                    for subject in data["subjects"]:
+                        TeachingAssignment.objects.create(
+                            year=active, teacher=user, grade=data["classroom"].grade,
+                            class_name=data["classroom"].name, subject=subject,
+                            assigned_by=request.user,
+                        )
+                    audit(request.user, "teacher.create", "User", user.pk, f"year={active.name}")
+                if office_staff:
+                    messages.success(
+                        request,
+                        f"Administrative Office Staff member {data['full_name']} added to Student Affairs.",
+                    )
+                else:
+                    messages.success(request, f"Teacher {data['full_name']} added for {active.name}.")
+                return redirect("teacher_directory")
+        elif action == "import_teachers":
+            import_form = CsvUploadForm(request.POST, request.FILES)
+            if import_form.is_valid():
+                try:
+                    count = import_teachers_csv(
+                        import_form.cleaned_data["file"], active, request.user,
+                        import_form.cleaned_data["temporary_password"],
+                    )
+                except CsvImportError as exc:
+                    import_form.add_error("file", str(exc))
+                else:
+                    messages.success(request, f"Imported or updated {count} teacher record(s) in {active.name}.")
+                    return redirect("teacher_directory")
+        else:
+            raise PermissionDenied("Unknown teacher action.")
+
+    profiles = list(
+        Profile.objects.filter(role__in=Profile.STAFF_ROLES)
+        .select_related("user").order_by("user__last_name", "user__first_name", "user__email")
+    )
+    assignment_rows = TeachingAssignment.objects.filter(
+        year=year, active=True, teacher__in=[profile.user_id for profile in profiles],
+    ).select_related("grade", "subject").order_by(
+        "grade__sort_order", "class_name", "subject__name",
+    )
+    by_teacher = {}
+    for assignment in assignment_rows:
+        by_teacher.setdefault(assignment.teacher_id, []).append(assignment)
+    rows = [
+        {"profile": profile, "assignments": by_teacher.get(profile.user_id, [])}
+        for profile in profiles
+    ]
+    return render(request, "portal/teacher_directory.html", {
+        "teacher_rows": rows, "teacher_form": teacher_form, "import_form": import_form,
+        "can_manage": can_manage, "year": year,
+        "has_classes": SchoolClass.objects.filter(year=active).exists(),
+    })
+
+
+def _assign_staff_role(actor, profile, role, smt_position=""):
+    with transaction.atomic():
+        profile.role = role
+        profile.smt_position = smt_position if role == Profile.Role.SMT else ""
+        profile.administrative_office_staff = (
+            profile.administrative_office_staff and role == Profile.Role.STUDENT_AFFAIRS
+        )
+        if role == Profile.Role.SMT:
+            if not profile.grades.exists():
+                profile.grades.set(Grade.objects.filter(active=True))
+            if not profile.subjects.exists():
+                profile.subjects.set(Subject.objects.filter(active=True))
+        else:
+            profile.grades.clear()
+            profile.subjects.clear()
+        profile.save(update_fields=["role", "smt_position", "administrative_office_staff"])
+        audit(actor, "staff.role.update", "Profile", profile.pk, role)
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def staff_roles(request):
+    role = role_of(request.user)
+    if role not in (Profile.Role.ADMIN, Profile.Role.HUMAN_RESOURCES):
+        raise PermissionDenied("Administrator or Human Resources access required.")
+    force_current_view(request)
+    is_admin = role == Profile.Role.ADMIN
+    smt_form = StaffRoleForm(include_smt_position=True)
+    affairs_form = StaffRoleForm()
+    human_resources_form = StaffRoleForm()
+    if request.method == "POST":
+        action = request.POST.get("action")
+        actions = {
+            "assign_smt": (Profile.Role.SMT, smt_form, True),
+            "assign_student_affairs": (Profile.Role.STUDENT_AFFAIRS, affairs_form, False),
+            "assign_human_resources": (Profile.Role.HUMAN_RESOURCES, human_resources_form, False),
+        }
+        if action in ("remove_smt", "remove_student_affairs", "remove_human_resources"):
+            if not is_admin and action != "remove_smt":
+                raise PermissionDenied("Human Resources can only edit the SMT list.")
+            expected_role = {
+                "remove_smt": Profile.Role.SMT,
+                "remove_student_affairs": Profile.Role.STUDENT_AFFAIRS,
+                "remove_human_resources": Profile.Role.HUMAN_RESOURCES,
+            }[action]
+            profile = get_object_or_404(
+                Profile.objects.select_related("user"),
+                pk=request.POST.get("profile"), role=expected_role, user__is_superuser=False,
+            )
+            _assign_staff_role(request.user, profile, Profile.Role.TEACHER)
+            messages.success(request, f"{profile.user.get_full_name() or profile.user.username} returned to the Teacher list.")
+            return redirect("staff_roles")
+        if action not in actions:
+            raise PermissionDenied("Unknown staff-list action.")
+        assigned_role, form, include_smt_position = actions[action]
+        if not is_admin and action != "assign_smt":
+            raise PermissionDenied("Human Resources can only edit the SMT list.")
+        form = StaffRoleForm(
+            request.POST, include_smt_position=include_smt_position,
+        )
+        if form.is_valid():
+            profile = form.cleaned_data["profile"]
+            _assign_staff_role(
+                request.user, profile, assigned_role,
+                form.cleaned_data.get("smt_position", ""),
+            )
+            messages.success(
+                request,
+                f"{profile.user.get_full_name() or profile.user.username} added to "
+                f"{profile.get_role_display()}.",
+            )
+            return redirect("staff_roles")
+        if action == "assign_smt":
+            smt_form = form
+        elif action == "assign_student_affairs":
+            affairs_form = form
+        else:
+            human_resources_form = form
+
+    base_rows = Profile.objects.select_related("user").filter(
+        user__is_superuser=False,
+    ).order_by("user__last_name", "user__first_name", "user__email")
+    context = {
+        "is_admin": is_admin,
+        "smt_form": smt_form,
+        "smt_rows": base_rows.filter(role=Profile.Role.SMT),
+    }
+    if is_admin:
+        context.update({
+            "affairs_form": affairs_form,
+            "affairs_rows": base_rows.filter(role=Profile.Role.STUDENT_AFFAIRS),
+            "human_resources_form": human_resources_form,
+            "human_resources_rows": base_rows.filter(role=Profile.Role.HUMAN_RESOURCES),
+        })
+    return render(request, "portal/staff_roles.html", context)
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def classes(request):
+    role = role_of(request.user)
+    if role not in (Profile.Role.ADMIN, Profile.Role.STUDENT_AFFAIRS):
+        raise PermissionDenied("Administrator or Student Affairs access required.")
+    active = current_active_year(request)
+    year = current_view_year(request) if role == Profile.Role.ADMIN else active
+    read_only = year.pk != active.pk
+    can_manage = not read_only
+    class_form = SchoolClassForm(year=active)
+    if request.method == "POST":
+        if not can_manage:
+            raise PermissionDenied("Archived academic years are read-only.")
+        action = request.POST.get("action")
+        if action == "create_class":
+            class_form = SchoolClassForm(request.POST, year=active)
+            if class_form.is_valid():
+                item = class_form.save()
+                audit(request.user, "class.create", "SchoolClass", item.pk, f"year={active.name}")
+                messages.success(request, f"Class {item} added to {active.name}.")
+                return redirect("classes")
+        else:
+            raise PermissionDenied("Unknown class action.")
+
+    all_students = list(
+        Student.objects.filter(year=year).select_related("grade", "classroom", "user")
+        .order_by("grade__sort_order", "class_name", "full_name", "id")
+    )
+    classrooms = list(
+        SchoolClass.objects.filter(year=year).select_related("grade")
+        .annotate(student_count=Count("students"))
+    )
+    classes_by_grade = {}
+    for classroom in classrooms:
+        classes_by_grade.setdefault(classroom.grade_id, []).append(classroom)
+    grade_groups = [
+        {"grade": grade, "classes": classes_by_grade.get(grade.pk, [])}
+        for grade in Grade.objects.filter(school_classes__year=year).distinct()
+    ]
+    unassigned = [student for student in all_students if not student.classroom_id]
+    return render(request, "portal/classes.html", {
+        "grade_groups": grade_groups, "unassigned": unassigned,
+        "class_form": class_form, "can_manage": can_manage, "year": year,
+    })
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def class_detail(request, pk):
+    role = role_of(request.user)
+    if role not in (Profile.Role.ADMIN, Profile.Role.STUDENT_AFFAIRS):
+        raise PermissionDenied("Administrator or Student Affairs access required.")
+    active = current_active_year(request)
+    year = current_view_year(request) if role == Profile.Role.ADMIN else active
+    classroom = get_object_or_404(
+        SchoolClass.objects.select_related("grade", "year"), pk=pk, year=year,
+    )
+    can_manage = year.pk == active.pk
+    student_form = ClassStudentForm(year=active, classroom=classroom)
+    teacher_form = (
+        ClassTeachingAssignmentForm(classroom=classroom)
+        if role == Profile.Role.ADMIN and can_manage else None
+    )
+    if request.method == "POST":
+        if not can_manage:
+            raise PermissionDenied("Archived academic years are read-only.")
+        action = request.POST.get("action")
+        if action == "add_students":
+            student_form = ClassStudentForm(
+                request.POST, year=active, classroom=classroom,
+            )
+            if student_form.is_valid():
+                students = list(student_form.cleaned_data["students"].select_related("grade"))
+                with transaction.atomic():
+                    for student in students:
+                        EnrollmentHistory.objects.create(
+                            student=student, grade_name=student.grade.name if student.grade else "",
+                            class_name=student.class_name, joined_on=student.joined_on,
+                            status=student.status, changed_by=request.user,
+                        )
+                        student.classroom = classroom
+                        student.save()
+                    audit(
+                        request.user, "class.assign_students", "SchoolClass", classroom.pk,
+                        f"students={len(students)}; year={active.name}",
+                    )
+                messages.success(request, f"Added or moved {len(students)} student(s) to {classroom}.")
+                return redirect("class_detail", pk=classroom.pk)
+        elif action == "remove_student":
+            student = get_object_or_404(
+                Student.objects.select_related("grade"),
+                pk=request.POST.get("student"), year=active, classroom=classroom,
+            )
+            with transaction.atomic():
+                EnrollmentHistory.objects.create(
+                    student=student, grade_name=student.grade.name if student.grade else "",
+                    class_name=student.class_name, joined_on=student.joined_on,
+                    status=student.status, changed_by=request.user,
+                )
+                student.classroom = None
+                student.class_name = ""
+                student.save()
+                audit(
+                    request.user, "class.remove_student", "SchoolClass", classroom.pk,
+                    f"student={student.pk}; year={active.name}",
+                )
+            messages.success(request, f"{student.display_name} removed from {classroom}.")
+            return redirect("class_detail", pk=classroom.pk)
+        elif action == "add_teacher_assignment":
+            if role != Profile.Role.ADMIN:
+                raise PermissionDenied("Administrator access required to manage teacher assignments.")
+            teacher_form = ClassTeachingAssignmentForm(request.POST, classroom=classroom)
+            if teacher_form.is_valid():
+                assignment, created = TeachingAssignment.objects.update_or_create(
+                    year=active, teacher=teacher_form.cleaned_data["teacher"],
+                    grade=classroom.grade, class_name=classroom.name,
+                    subject=teacher_form.cleaned_data["subject"],
+                    defaults={"active": True, "assigned_by": request.user},
+                )
+                audit(
+                    request.user, "teacher.assign", "TeachingAssignment", assignment.pk,
+                    f"class={classroom}; year={active.name}",
+                )
+                messages.success(
+                    request,
+                    "Teacher assignment added." if created else "Teacher assignment restored.",
+                )
+                return redirect("class_detail", pk=classroom.pk)
+        elif action == "remove_teacher_assignment":
+            if role != Profile.Role.ADMIN:
+                raise PermissionDenied("Administrator access required to manage teacher assignments.")
+            assignment = get_object_or_404(
+                TeachingAssignment.objects.select_related("teacher", "subject"),
+                pk=request.POST.get("assignment"), year=active, grade=classroom.grade,
+                class_name=classroom.name, active=True,
+            )
+            assignment.active = False
+            assignment.save(update_fields=["active", "updated_at"])
+            audit(
+                request.user, "teacher.unassign", "TeachingAssignment", assignment.pk,
+                f"class={classroom}; year={active.name}",
+            )
+            messages.success(
+                request,
+                f"{assignment.teacher.get_full_name() or assignment.teacher.username} removed from {classroom}.",
+            )
+            return redirect("class_detail", pk=classroom.pk)
+        else:
+            raise PermissionDenied("Unknown class action.")
+
+    assigned_students = Student.objects.filter(
+        year=year, classroom=classroom,
+    ).select_related("grade", "user").order_by(
+        "full_name", "user__last_name", "user__first_name", "id",
+    )
+    teacher_assignments = TeachingAssignment.objects.filter(
+        year=year, grade=classroom.grade, class_name=classroom.name, active=True,
+    ).select_related("teacher", "subject").order_by(
+        "teacher__last_name", "teacher__first_name", "subject__name",
+    )
+    return render(request, "portal/class_detail.html", {
+        "classroom": classroom, "assigned_students": assigned_students,
+        "student_form": student_form, "teacher_form": teacher_form,
+        "teacher_assignments": teacher_assignments, "can_manage": can_manage,
+        "is_admin": role == Profile.Role.ADMIN, "year": year,
+    })
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
 def curriculum(request):
     is_admin(request.user)
-    grade_form, subject_form, link_form = GradeForm(), SubjectForm(), GradeSubjectForm()
+    grade_form, subject_form = GradeForm(), SubjectForm()
     if request.method == "POST":
         action = request.POST.get("action")
         if action == "grade":
@@ -355,10 +1093,6 @@ def curriculum(request):
             subject_form = SubjectForm(request.POST)
             if subject_form.is_valid():
                 subject_form.save(); audit(request.user, "subject.create", "Subject"); messages.success(request, "Subject added."); return redirect("curriculum")
-        elif action == "link":
-            link_form = GradeSubjectForm(request.POST)
-            if link_form.is_valid():
-                link_form.save(); audit(request.user, "curriculum.update", "GradeSubject"); messages.success(request, "Grade subjects updated."); return redirect("curriculum")
         elif action in {"deactivate_grade", "activate_grade"}:
             item = get_object_or_404(Grade, pk=request.POST.get("id"))
             item.active = action == "activate_grade"
@@ -373,10 +1107,51 @@ def curriculum(request):
             audit(request.user, "subject.activate" if item.active else "subject.deactivate", "Subject", item.pk)
             messages.success(request, "Subject restored." if item.active else "Subject removed from active curriculum.")
             return redirect("curriculum")
-    links = GradeSubject.objects.select_related("grade", "subject").filter(active=True)
+    grades = Grade.objects.annotate(
+        active_subject_count=Count("curriculum", filter=Q(curriculum__active=True, curriculum__subject__active=True)),
+    )
     return render(request, "portal/curriculum.html", {
-        "grades": Grade.objects.all(), "subjects": Subject.objects.all(),
-        "links": links, "grade_form": grade_form, "subject_form": subject_form, "link_form": link_form,
+        "grades": grades, "subjects": Subject.objects.all(),
+        "grade_form": grade_form, "subject_form": subject_form,
+    })
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def grade_detail(request, pk):
+    is_admin(request.user)
+    grade = get_object_or_404(Grade, pk=pk)
+    subject_form = GradeSubjectsForm()
+    if request.method == "POST":
+        action = request.POST.get("action")
+        if action == "add_subjects":
+            subject_form = GradeSubjectsForm(request.POST)
+            if subject_form.is_valid():
+                subject_form.save(grade)
+                audit(request.user, "curriculum.update", "Grade", grade.pk)
+                messages.success(request, f"Subjects updated for {grade.name}.")
+                return redirect("grade_detail", pk=grade.pk)
+        elif action in {"remove_subject", "restore_subject"}:
+            link = get_object_or_404(
+                GradeSubject.objects.select_related("subject"),
+                grade=grade, subject_id=request.POST.get("subject"),
+            )
+            link.active = action == "restore_subject"
+            link.save(update_fields=["active"])
+            audit(
+                request.user, "curriculum.update", "GradeSubject", link.pk,
+                f"grade={grade.name}; subject={link.subject.name}; active={link.active}",
+            )
+            messages.success(
+                request,
+                f"{link.subject.name} {'restored to' if link.active else 'removed from'} {grade.name}.",
+            )
+            return redirect("grade_detail", pk=grade.pk)
+        else:
+            raise PermissionDenied("Unknown grade action.")
+    grade_subjects = grade.curriculum.select_related("subject").order_by("subject__name")
+    return render(request, "portal/grade_detail.html", {
+        "grade": grade, "grade_subjects": grade_subjects, "subject_form": subject_form,
     })
 
 
@@ -432,6 +1207,9 @@ def access(request):
                         profile.role = role
                         if role != Profile.Role.SMT:
                             profile.grades.clear(); profile.subjects.clear()
+                            profile.smt_position = ""
+                        if role != Profile.Role.STUDENT_AFFAIRS:
+                            profile.administrative_office_staff = False
                         profile.save()
                         if role == Profile.Role.STUDENT:
                             Student.objects.get_or_create(
@@ -764,6 +1542,12 @@ def year_rollover(request):
             chosen_assignments = [a for a in assignments if str(a.pk) in selected_assignments]
             with transaction.atomic():
                 new_year = AcademicYear.objects.create(name=d["name"], start_date=d["start_date"], end_date=d["end_date"], is_active=True)
+                classes_by_grade_name = {}
+                for source_class in SchoolClass.objects.filter(year=source).select_related("grade"):
+                    copied_class = SchoolClass.objects.create(
+                        year=new_year, grade=source_class.grade, name=source_class.name,
+                    )
+                    classes_by_grade_name[(source_class.grade_id, source_class.name)] = copied_class
                 grade_order = list(Grade.objects.filter(active=True).order_by("sort_order", "id"))
                 next_grade = {grade.pk: (grade_order[i + 1] if i + 1 < len(grade_order) else None) for i, grade in enumerate(grade_order)}
                 for s in chosen_students:
@@ -772,6 +1556,7 @@ def year_rollover(request):
                     if d["promote_students"] and s.grade_id in next_grade and next_grade[s.grade_id] is not None:
                         grade = next_grade[s.grade_id]
                         class_name = ""
+                    classroom = classes_by_grade_name.get((grade.pk, class_name)) if class_name else None
                     Student.objects.create(
                         year=new_year, user=s.user, index=s.index, id_no=s.id_no, date_of_birth=s.date_of_birth,
                         full_name=s.full_name, name_dhivehi=s.name_dhivehi, parent_name=s.parent_name,
@@ -780,7 +1565,8 @@ def year_rollover(request):
                         previous_school=s.previous_school, joined_on=s.joined_on, house=s.house, atoll=s.atoll,
                         island=s.island, field_01=s.field_01, field_02=s.field_02, field_03=s.field_03, field_04=s.field_04,
                         registered_gr=s.registered_gr, transferred=s.transferred, date_of_leave=s.date_of_leave,
-                        leave_reason=s.leave_reason, grade=grade, class_name=class_name, status=s.status,
+                        leave_reason=s.leave_reason, grade=grade, class_name=class_name,
+                        classroom=classroom, status=s.status,
                     )
                 for p in chosen_programs:
                     copied = Program.objects.create(year=new_year, name=p.name, description=p.description, subject=p.subject,
@@ -796,9 +1582,9 @@ def year_rollover(request):
                     TeachingAssignment.objects.create(year=new_year, teacher=a.teacher, grade=a.grade, subject=a.subject,
                                                      class_name=a.class_name, active=True, assigned_by=request.user)
                 audit(request.user, "year.rollover", "AcademicYear", new_year.pk,
-                      f"from={source.name}; students={len(chosen_students)}; programs={len(chosen_programs)}; assignments={len(chosen_assignments)}; progress reset")
+                      f"from={source.name}; classes={len(classes_by_grade_name)}; students={len(chosen_students)}; programs={len(chosen_programs)}; assignments={len(chosen_assignments)}; progress reset")
             reset_view_year(request)
-            messages.success(request, f"{new_year.name} created and set as the current academic year. Carried over {len(chosen_students)} student(s), {len(chosen_programs)} program(s), and {len(chosen_assignments)} teaching assignment(s). Progress starts fresh.")
+            messages.success(request, f"{new_year.name} created and set as the current academic year. Carried over {len(classes_by_grade_name)} class(es), {len(chosen_students)} student(s), {len(chosen_programs)} program(s), and {len(chosen_assignments)} teaching assignment(s). Progress starts fresh.")
             return redirect("years")
     return render(request, "portal/year_rollover.html", {
         "form": form, "source": source,

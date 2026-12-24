@@ -90,21 +90,17 @@ def default_icon_path(filename):
 
 
 def apply_window_icon(window):
-    """Set the bundled portal icon on a Tk window and future dialogs."""
+    """Set the bundled portal icon on this Tk window and future dialogs."""
     ico = default_icon_path("icon-32.ico") or default_icon_path("icon-512.ico")
     if ico is not None:
-        applied = False
         for set_icon in (
-            lambda: window.iconbitmap(default=str(ico)),
             lambda: window.iconbitmap(str(ico)),
+            lambda: window.iconbitmap(default=str(ico)),
         ):
             try:
                 set_icon()
-                applied = True
             except Exception:
                 pass
-        if applied:
-            return
     png = default_icon_path("icon-512.png")
     if png is not None:
         try:

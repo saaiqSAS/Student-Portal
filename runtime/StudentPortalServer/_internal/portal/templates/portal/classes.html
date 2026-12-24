@@ -1,0 +1,41 @@
+{% extends 'portal/base.html' %}
+{% block heading %}Classes{% endblock %}
+{% block subtitle %}Academic year {{ year.name }} · Browse classes by grade and manage student placement.{% endblock %}
+{% block content %}
+{% if can_manage %}
+<section class="panel add-panel">
+  <div class="panel-title"><div><h2>Add a class</h2><p>Choose a grade and enter the class label.</p></div></div>
+  <form method="post" class="inline-form">
+    {% csrf_token %}<input type="hidden" name="action" value="create_class">
+    {{ class_form.as_p }}
+    <button class="primary" type="submit">Add class</button>
+  </form>
+</section>
+{% endif %}
+{% for group in grade_groups %}
+<section class="panel class-grade-group">
+  <div class="panel-title"><div><h2>{{ group.grade.name }}</h2>{% if group.grade.key_stage %}<p>{{ group.grade.key_stage }}</p>{% endif %}</div><span class="count-pill">{{ group.classes|length }} classes</span></div>
+  <div class="class-grid">
+    {% for classroom in group.classes %}
+    <a class="class-card" href="{% url 'class_detail' classroom.pk %}">
+      <span class="class-card-title">{{ classroom.name }}</span>
+      <span class="class-card-count">{{ classroom.student_count }} student{{ classroom.student_count|pluralize }}</span>
+      <span class="class-card-action">Open class <span aria-hidden="true">→</span></span>
+    </a>
+    {% endfor %}
+  </div>
+</section>
+{% empty %}
+<section class="panel"><p class="empty">No classes are set up for {{ year.name }} yet.</p></section>
+{% endfor %}
+<section class="panel list-panel">
+  <div class="panel-title"><h2>Unassigned students</h2><span class="count-pill">{{ unassigned|length }} students</span></div>
+  <div class="table-scroll">
+    <table class="list-table"><thead><tr><th>Index</th><th>Student</th><th>Grade</th><th>Action</th></tr></thead><tbody>
+    {% for student in unassigned %}
+    <tr><td>{{ student.index|default:'—' }}</td><td><a class="text-link table-link" href="{% url 'student_detail' student.pk %}">{{ student.display_name }}</a></td><td>{{ student.grade|default:'Unassigned' }}</td><td>Assign from a class page</td></tr>
+    {% empty %}<tr><td colspan="4" class="empty">Every student is assigned to a class.</td></tr>{% endfor %}
+    </tbody></table>
+  </div>
+</section>
+{% endblock %}

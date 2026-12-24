@@ -1,32 +1,60 @@
 {% extends 'portal/base.html' %}
 {% block heading %}Grades &amp; subjects{% endblock %}
-{% block subtitle %}Configure the school curriculum used by SMT and program creators.{% endblock %}
+{% block subtitle %}Manage the curriculum used for classes, teaching assignments, and programs.{% endblock %}
 {% block content %}
 <div class="two-col">
   <section class="panel">
     <h2>Add a grade</h2>
-    <form method="post" class="stack-form">{% csrf_token %}<input type="hidden" name="action" value="grade">{{ grade_form.as_p }}<button class="primary">Add grade</button></form>
-    <h3>Grades</h3>
-    <ul class="simple-list">
-      {% for grade in grades %}
-      <li><span>{{ grade.name }}{% if grade.key_stage %}<small class="block muted">{{ grade.key_stage }}</small>{% endif %}{% if not grade.active %}<small class="block muted">Removed from active curriculum</small>{% endif %}</span>
-        <form method="post">{% csrf_token %}<input type="hidden" name="id" value="{{ grade.pk }}"><input type="hidden" name="action" value="{% if grade.active %}deactivate_grade{% else %}activate_grade{% endif %}"><button class="{% if grade.active %}link-danger{% else %}text-link{% endif %}">{% if grade.active %}Remove{% else %}Restore{% endif %}</button></form>
-      </li>
-      {% empty %}<li class="muted">No grades configured.</li>{% endfor %}
-    </ul>
+    <form method="post" class="stack-form">
+      {% csrf_token %}<input type="hidden" name="action" value="grade">
+      {{ grade_form.as_p }}
+      <button class="primary" type="submit">Add grade</button>
+    </form>
   </section>
   <section class="panel">
     <h2>Add a subject</h2>
-    <form method="post" class="stack-form">{% csrf_token %}<input type="hidden" name="action" value="subject">{{ subject_form.as_p }}<button class="primary">Add subject</button></form>
-    <h3>Subjects</h3>
-    <ul class="simple-list">
-      {% for subject in subjects %}
-      <li><span>{{ subject.name }}{% if not subject.active %}<small class="block muted">Removed from active curriculum</small>{% endif %}</span>
-        <form method="post">{% csrf_token %}<input type="hidden" name="id" value="{{ subject.pk }}"><input type="hidden" name="action" value="{% if subject.active %}deactivate_subject{% else %}activate_subject{% endif %}"><button class="{% if subject.active %}link-danger{% else %}text-link{% endif %}">{% if subject.active %}Remove{% else %}Restore{% endif %}</button></form>
-      </li>
-      {% empty %}<li class="muted">No subjects configured.</li>{% endfor %}
-    </ul>
+    <form method="post" class="stack-form">
+      {% csrf_token %}<input type="hidden" name="action" value="subject">
+      {{ subject_form.as_p }}
+      <button class="primary" type="submit">Add subject</button>
+    </form>
   </section>
 </div>
-<section class="panel"><h2>Enable a subject for a grade</h2><form method="post" class="form-grid">{% csrf_token %}<input type="hidden" name="action" value="link">{{ link_form.as_p }}<div class="wide"><button class="secondary">Save curriculum link</button></div></form><h3>Enabled links</h3><div class="chip-list">{% for link in links %}<span class="chip">{{ link.grade }} · {{ link.subject }}</span>{% empty %}<span class="muted">No subjects linked yet.</span>{% endfor %}</div></section>
+<section class="panel list-panel">
+  <div class="panel-title"><div><h2>Grades</h2><p>Open a grade to review or update its subjects.</p></div><span class="count-pill">{{ grades|length }} grades</span></div>
+  <div class="table-scroll">
+    <table class="list-table"><thead><tr><th>Grade</th><th>Key stage</th><th>Subjects</th><th>Status</th><th>Action</th></tr></thead><tbody>
+    {% for grade in grades %}
+    <tr>
+      <td><a class="text-link table-link" href="{% url 'grade_detail' grade.pk %}">{{ grade.name }}</a></td>
+      <td>{{ grade.key_stage|default:'—' }}</td>
+      <td>{{ grade.active_subject_count }}</td>
+      <td>{% if grade.active %}<span class="status">Active</span>{% else %}<span class="status status-muted">Removed</span>{% endif %}</td>
+      <td><form method="post" onsubmit="return confirm('{% if grade.active %}Remove this grade from the active curriculum? Existing records will be retained.{% else %}Restore this grade to the active curriculum?{% endif %}');">
+        {% csrf_token %}<input type="hidden" name="id" value="{{ grade.pk }}"><input type="hidden" name="action" value="{% if grade.active %}deactivate_grade{% else %}activate_grade{% endif %}">
+        <button class="{% if grade.active %}link-danger{% else %}text-link{% endif %}" type="submit">{% if grade.active %}Remove{% else %}Restore{% endif %}</button>
+      </form></td>
+    </tr>
+    {% empty %}<tr><td colspan="5" class="empty">No grades configured.</td></tr>{% endfor %}
+    </tbody></table>
+  </div>
+</section>
+<section class="panel list-panel">
+  <div class="panel-title"><div><h2>Subjects</h2><p>Subjects can be enabled for grades from each grade's detail page.</p></div><span class="count-pill">{{ subjects|length }} subjects</span></div>
+  <div class="table-scroll">
+    <table class="list-table"><thead><tr><th>Subject</th><th>Code</th><th>Status</th><th>Action</th></tr></thead><tbody>
+    {% for subject in subjects %}
+    <tr>
+      <td>{{ subject.name }}</td>
+      <td>{{ subject.code|default:'—' }}</td>
+      <td>{% if subject.active %}<span class="status">Active</span>{% else %}<span class="status status-muted">Removed</span>{% endif %}</td>
+      <td><form method="post" onsubmit="return confirm('{% if subject.active %}Remove this subject from the active curriculum? Existing records will be retained.{% else %}Restore this subject to the active curriculum?{% endif %}');">
+        {% csrf_token %}<input type="hidden" name="id" value="{{ subject.pk }}"><input type="hidden" name="action" value="{% if subject.active %}deactivate_subject{% else %}activate_subject{% endif %}">
+        <button class="{% if subject.active %}link-danger{% else %}text-link{% endif %}" type="submit">{% if subject.active %}Remove{% else %}Restore{% endif %}</button>
+      </form></td>
+    </tr>
+    {% empty %}<tr><td colspan="4" class="empty">No subjects configured.</td></tr>{% endfor %}
+    </tbody></table>
+  </div>
+</section>
 {% endblock %}

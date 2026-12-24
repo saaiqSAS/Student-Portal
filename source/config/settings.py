@@ -38,6 +38,7 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "portal.middleware.HumanResourcesAccessMiddleware",
     "portal.middleware.PasswordChangeRequiredMiddleware",
 ]
 
@@ -52,6 +53,7 @@ TEMPLATES = [{
         "django.contrib.messages.context_processors.messages",
         "portal.context_processors.portal_brand",
         "portal.context_processors.portal_year",
+        "portal.context_processors.portal_identity",
     ]},
 }]
 WSGI_APPLICATION = "config.wsgi.application"

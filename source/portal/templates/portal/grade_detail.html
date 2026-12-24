@@ -1,0 +1,37 @@
+{% extends 'portal/base.html' %}
+{% block heading %}{{ grade.name }}{% endblock %}
+{% block subtitle %}<a class="text-link" href="{% url 'curriculum' %}">Grades &amp; subjects</a> · {% if grade.key_stage %}{{ grade.key_stage }}{% else %}Grade curriculum{% endif %}{% endblock %}
+{% block content %}
+<section class="panel add-panel">
+  <div class="panel-title"><div><h2>Add subjects to {{ grade.name }}</h2><p>Select one or more active subjects. Already-enabled subjects can be restored here.</p></div></div>
+  <form method="post" class="stack-form">
+    {% csrf_token %}<input type="hidden" name="action" value="add_subjects">
+    {{ subject_form.as_p }}
+    <button class="primary" type="submit">Save grade subjects</button>
+  </form>
+</section>
+<section class="panel list-panel">
+  <div class="panel-title"><div><h2>Subjects for {{ grade.name }}</h2><p>Removed subjects remain in the curriculum history and can be restored.</p></div><span class="count-pill">{{ grade_subjects|length }} subjects</span></div>
+  <div class="table-scroll">
+    <table class="list-table"><thead><tr><th>Subject</th><th>Code</th><th>Status</th><th>Action</th></tr></thead><tbody>
+    {% for link in grade_subjects %}
+    <tr>
+      <td>{{ link.subject.name }}</td>
+      <td>{{ link.subject.code|default:'—' }}</td>
+      <td>{% if link.active and link.subject.active %}<span class="status">Active</span>{% else %}<span class="status status-muted">{% if not link.subject.active %}Subject removed{% else %}Removed from grade{% endif %}</span>{% endif %}</td>
+      <td>
+        {% if link.active %}
+        <form method="post" onsubmit="return confirm('Remove this subject from the grade? Existing programs and records will be retained.');">
+          {% csrf_token %}<input type="hidden" name="action" value="remove_subject"><input type="hidden" name="subject" value="{{ link.subject_id }}">
+          <button class="link-danger" type="submit">Remove from grade</button>
+        </form>
+        {% else %}
+        <form method="post"><input type="hidden" name="action" value="restore_subject">{% csrf_token %}<input type="hidden" name="subject" value="{{ link.subject_id }}"><button class="text-link" type="submit">Restore</button></form>
+        {% endif %}
+      </td>
+    </tr>
+    {% empty %}<tr><td colspan="4" class="empty">No subjects are linked to this grade yet.</td></tr>{% endfor %}
+    </tbody></table>
+  </div>
+</section>
+{% endblock %}
