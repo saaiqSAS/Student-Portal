@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 from django.conf import settings
+from django.templatetags.static import static
 
 
 DEFAULT_BRANDING = {
@@ -58,5 +59,9 @@ def brand_context(request):
     branding["initials"] = initials
     branding["logo_mark_url"] = "/brand/mark/" if branding["logo_mark"] else ""
     branding["logo_full_url"] = "/brand/full/" if branding["logo_full"] else ""
+    branding["default_logo_url"] = static("portal/icon-512.png")
+    branding["favicon_url"] = static("portal/icon-32.png")
+    branding["favicon_ico_url"] = static("portal/favicon.ico")
+    branding["apple_touch_icon_url"] = static("portal/icon-512.png")
     branding["dark_color"] = "color-mix(in srgb, %s 78%%, black)" % branding["primary_color"]
     return {"portal_brand": branding}

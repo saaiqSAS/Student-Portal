@@ -1,12 +1,16 @@
 {% load static %}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="{{ portal_brand.primary_color }}"><title>{% block title %}{{ portal_brand.school_name }} · Student Portal{% endblock %}</title>
+<link rel="icon" type="image/x-icon" href="{{ portal_brand.favicon_ico_url }}">
+<link rel="icon" type="image/png" sizes="32x32" href="{{ portal_brand.favicon_url }}">
+<link rel="icon" type="image/png" sizes="512x512" href="{{ portal_brand.apple_touch_icon_url }}">
+<link rel="apple-touch-icon" href="{{ portal_brand.apple_touch_icon_url }}">
 <style>:root{--red:{{ portal_brand.primary_color }};--red-dark:{{ portal_brand.dark_color }};--brand-soft:color-mix(in srgb,{{ portal_brand.primary_color }} 7%,white);--brand-border:color-mix(in srgb,{{ portal_brand.primary_color }} 18%,white);--brand-focus:color-mix(in srgb,{{ portal_brand.primary_color }} 22%,white)}</style>
 <link rel="stylesheet" href="{% static 'portal/portal.css' %}"></head>
 <body>
 {% if user.is_authenticated %}
 <header class="topbar">
-  <a class="brand" href="{% url 'dashboard' %}">{% if portal_brand.logo_full_url %}<img class="brand-full" src="{{ portal_brand.logo_full_url }}" alt="{{ portal_brand.school_name }}">{% else %}{% if portal_brand.logo_mark_url %}<img class="brand-mark" src="{{ portal_brand.logo_mark_url }}" alt="">{% else %}<span class="crest">{{ portal_brand.initials }}</span>{% endif %}<span>{{ portal_brand.school_name }}<small>Student Portal</small></span>{% endif %}</a>
+  <a class="brand" href="{% url 'dashboard' %}">{% if portal_brand.logo_full_url %}<img class="brand-full" src="{{ portal_brand.logo_full_url }}" alt="{{ portal_brand.school_name }}">{% else %}{% if portal_brand.logo_mark_url %}<img class="brand-mark" src="{{ portal_brand.logo_mark_url }}" alt="">{% else %}<img class="brand-mark" src="{{ portal_brand.default_logo_url }}" alt="">{% endif %}<span>{{ portal_brand.school_name }}<small>Student Portal</small></span>{% endif %}</a>
   <div class="identity"><span>{{ user.get_full_name|default:user.username }}<small>{{ user.email|default:user.username }}</small></span><form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="quiet" type="submit">Sign out</button></form></div>
 </header>
 <div class="layout">

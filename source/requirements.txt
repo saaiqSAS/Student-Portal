@@ -2,3 +2,5 @@ Django==6.1.4
 waitress==3.0.2
 whitenoise==6.12.0
 tzdata==2026.6
+pystray==0.19.5
+pillow==13.0.0
