@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.ServiceProcess;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -13,6 +14,7 @@ namespace SaaiqSAS.PortalService
     public class PortalWindowsService : ServiceBase
     {
         public const string PortalServiceName = "SaaiqSASStudentPortal";
+        public const string FirewallRuleName = "SaaiqSAS Student Portal";
 
         private Supervisor supervisor;
         private Thread worker;
@@ -87,6 +89,7 @@ namespace SaaiqSAS.PortalService
         private string lastEvent = "";
         private string lastEventMessage = "";
         private int eventId;
+        private int firewallPort;
 
         [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         private static extern IntPtr OpenSCManager(string machineName, string databaseName, uint access);
@@ -165,7 +168,7 @@ namespace SaaiqSAS.PortalService
                     string text = File.ReadAllText(this.settingsPath);
                     Match match = Regex.Match(text, "\"port\"\\s*:\\s*(\\d+)");
                     int port;
-                    if (match.Success && int.TryParse(match.Groups[1].Value, out port) && port >= 1024 && port <= 65535)
+                    if (match.Success && int.TryParse(match.Groups[1].Value, out port) && port >= 1 && port <= 65535)
                     {
                         return port;
                     }
@@ -175,6 +178,84 @@ namespace SaaiqSAS.PortalService
             {
             }
             return 8765;
+        }
+
+        private static bool IsAdministrator()
+        {
+            try
+            {
+                WindowsIdentity identity = WindowsIdentity.GetCurrent();
+                WindowsPrincipal principal = new WindowsPrincipal(identity);
+                return principal.IsInRole(WindowsBuiltInRole.Administrator);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static string RunNetsh(string arguments, out int exitCode)
+        {
+            exitCode = -1;
+            try
+            {
+                string netsh = Path.Combine(Environment.SystemDirectory, "netsh.exe");
+                if (!File.Exists(netsh)) netsh = "netsh.exe";
+                ProcessStartInfo info = new ProcessStartInfo();
+                info.FileName = netsh;
+                info.Arguments = arguments;
+                info.UseShellExecute = false;
+                info.CreateNoWindow = true;
+                info.RedirectStandardOutput = true;
+                info.RedirectStandardError = true;
+                using (Process process = new Process())
+                {
+                    process.StartInfo = info;
+                    process.Start();
+                    string output = process.StandardOutput.ReadToEnd();
+                    string error = process.StandardError.ReadToEnd();
+                    if (!process.WaitForExit(15000))
+                    {
+                        try { process.Kill(); } catch { }
+                        return "netsh timed out.";
+                    }
+                    exitCode = process.ExitCode;
+                    return (output + " " + error).Trim();
+                }
+            }
+            catch (Exception error)
+            {
+                return error.Message;
+            }
+        }
+
+        private void EnsureFirewallRule(int port)
+        {
+            if (!this.serviceMode && !IsAdministrator())
+            {
+                this.Log("Skipping Windows Firewall rule because the supervisor is not running as the service or as an administrator.");
+                return;
+            }
+            if (this.firewallPort == port) return;
+            int ignored;
+            RunNetsh("advfirewall firewall delete rule name=\"" + PortalWindowsService.FirewallRuleName + "\"", out ignored);
+            int addCode;
+            string addOutput = RunNetsh(
+                "advfirewall firewall add rule name=\"" + PortalWindowsService.FirewallRuleName +
+                "\" dir=in action=allow protocol=TCP localport=" + port.ToString(CultureInfo.InvariantCulture) +
+                " profile=any enable=yes",
+                out addCode);
+            string portText = port.ToString(CultureInfo.InvariantCulture);
+            if (addCode == 0)
+            {
+                this.firewallPort = port;
+                this.Log("Windows Firewall allows inbound TCP port " + portText + " for the portal (" +
+                         PortalWindowsService.FirewallRuleName + ").");
+            }
+            else
+            {
+                this.Log("Could not open Windows Firewall TCP port " + portText + " (" + addOutput + ").");
+            }
         }
 
         private void Log(string message)
@@ -325,6 +406,7 @@ namespace SaaiqSAS.PortalService
                     return null;
                 }
                 int port = this.ReadPort();
+                this.EnsureFirewallRule(port);
                 ProcessStartInfo info = new ProcessStartInfo();
                 info.FileName = this.serverExe;
                 info.WorkingDirectory = this.appHome;
@@ -334,7 +416,7 @@ namespace SaaiqSAS.PortalService
                 info.RedirectStandardError = true;
                 info.EnvironmentVariables["PORTAL_DATA_DIR"] = this.dataDir;
                 info.EnvironmentVariables["PORTAL_PORT"] = port.ToString(CultureInfo.InvariantCulture);
-                info.EnvironmentVariables["PORTAL_HOST"] = "127.0.0.1";
+                info.EnvironmentVariables["PORTAL_HOST"] = "0.0.0.0";
                 info.EnvironmentVariables.Remove("PORTAL_STATIC_DIR");
 
                 Process process = new Process();
@@ -350,7 +432,7 @@ namespace SaaiqSAS.PortalService
                 process.Start();
                 process.BeginOutputReadLine();
                 process.BeginErrorReadLine();
-                this.Log("Portal server started (pid " + process.Id.ToString(CultureInfo.InvariantCulture) + ", port " + port.ToString(CultureInfo.InvariantCulture) + ").");
+                this.Log("Portal server started (pid " + process.Id.ToString(CultureInfo.InvariantCulture) + ", port " + port.ToString(CultureInfo.InvariantCulture) + ", all network interfaces).");
                 return process;
             }
             catch (Exception error)

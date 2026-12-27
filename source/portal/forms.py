@@ -339,18 +339,22 @@ class TeacherForm(forms.Form):
     temporary_password = forms.CharField(widget=forms.PasswordInput, min_length=10)
     administrative_office_staff = forms.BooleanField(
         required=False, label="Administrative Office Staff",
-        help_text="Office staff are added to the Student Affairs list and do not need a grade, class, or subjects.",
+        help_text="Office staff are added to the Student Affairs list and do not need classes or subjects.",
     )
-    classroom = forms.ModelChoiceField(
-        queryset=SchoolClass.objects.none(), label="Grade / class", required=False,
+    classes = forms.ModelMultipleChoiceField(
+        queryset=SchoolClass.objects.none(), label="Classes", required=False,
+        widget=forms.CheckboxSelectMultiple,
+        help_text="Select every class this teacher teaches. Each class carries its own grade.",
     )
     subjects = forms.ModelMultipleChoiceField(
-        queryset=Subject.objects.filter(active=True), widget=forms.CheckboxSelectMultiple, required=False,
+        queryset=Subject.objects.filter(active=True), label="Subjects", required=False,
+        widget=forms.CheckboxSelectMultiple,
+        help_text="Select the subjects this teacher teaches in the selected classes.",
     )
 
     def __init__(self, *args, year, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["classroom"].queryset = SchoolClass.objects.filter(
+        self.fields["classes"].queryset = SchoolClass.objects.filter(
             year=year,
         ).select_related("grade")
 
@@ -372,12 +376,6 @@ class TeacherForm(forms.Form):
             raise forms.ValidationError("Enter the teacher's ID card number.")
         return value
 
-    def clean_email(self):
-        email = self.cleaned_data["email"].strip().lower()
-        if User.objects.filter(Q(username__iexact=email) | Q(email__iexact=email)).exists():
-            raise forms.ValidationError("An account with this email already exists.")
-        return email
-
     def clean_temporary_password(self):
         value = self.cleaned_data["temporary_password"]
         validate_password(value)
@@ -387,18 +385,22 @@ class TeacherForm(forms.Form):
         data = super().clean()
         if data.get("administrative_office_staff"):
             return data
-        classroom = data.get("classroom")
+        classes = data.get("classes")
         subjects = data.get("subjects")
-        if not classroom:
-            self.add_error("classroom", "Choose a grade and class for a teacher.")
+        if not classes:
+            self.add_error("classes", "Choose at least one class for a teacher.")
         if not subjects:
             self.add_error("subjects", "Choose at least one subject for a teacher.")
-        if classroom and subjects:
-            for subject in subjects:
-                if not GradeSubject.objects.filter(
-                    grade=classroom.grade, subject=subject, active=True,
-                ).exists():
-                    self.add_error("subjects", f"{subject} is not enabled for {classroom.grade}.")
+        if classes and subjects:
+            missing = set()
+            for classroom in classes:
+                for subject in subjects:
+                    if not GradeSubject.objects.filter(
+                        grade=classroom.grade, subject=subject, active=True,
+                    ).exists():
+                        missing.add((classroom.grade, subject))
+            for grade, subject in missing:
+                self.add_error("subjects", f"{subject} is not enabled for {grade}.")
         return data
 
 

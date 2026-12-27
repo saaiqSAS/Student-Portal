@@ -14,8 +14,10 @@ else:
     SECRET_FILE.write_text(SECRET_KEY, encoding="utf-8")
 
 DEBUG = os.environ.get("PORTAL_DEBUG", "0") == "1"
+# The portal is served on this PC's LAN address as well as localhost, and the
+# PC's address can change between networks, so accept any Host header by default.
 ALLOWED_HOSTS = [x.strip() for x in os.environ.get(
-    "PORTAL_ALLOWED_HOSTS", "localhost,127.0.0.1"
+    "PORTAL_ALLOWED_HOSTS", "*"
 ).split(",") if x.strip()]
 CSRF_TRUSTED_ORIGINS = [x.strip() for x in os.environ.get("PORTAL_CSRF_ORIGINS", "").split(",") if x.strip()]
 

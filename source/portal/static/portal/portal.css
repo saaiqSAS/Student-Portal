@@ -188,6 +188,12 @@ td small, .block { display: block; color: #88868b; font-size: 11px; }
 .check-row small { display: block; color: #88868b; font-size: 11px; margin-top: 2px; }
 .panel-title > div > p { margin: 4px 0 0; font-size: 12px; }
 .actions .quiet { font-size: 12px; }
+.panel-title > .secondary { flex: 0 0 auto; white-space: nowrap; }
+.form-grid .check-grid-box > div { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 4px 14px; margin-top: 6px; padding: 9px 10px; border: 1px solid #dcd9d8; border-radius: 7px; background: #fff; max-height: 280px; overflow: auto; }
+.form-grid .check-grid-box > div > div { margin: 0; }
+.form-grid .check-grid-box label { display: flex; align-items: flex-start; gap: 6px; margin: 0; font-size: 12px; font-weight: 500; color: var(--ink); line-height: 1.35; }
+.form-grid .check-grid-box input[type=checkbox] { width: auto; margin: 2px 0 0; flex: 0 0 auto; }
+#import-teachers { margin-top: 22px; }
 
 @media (max-width: 900px) {
   .layout { grid-template-columns: 190px 1fr; }

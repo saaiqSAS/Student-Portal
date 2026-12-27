@@ -32,8 +32,8 @@ class HumanResourcesAccessMiddleware(MiddlewareMixin):
     """Limit HR accounts to their dashboard and staff-maintenance pages."""
 
     allowed_views = {
-        "dashboard", "teacher_directory", "staff_roles", "password_change",
-        "logout", "brand_image",
+        "dashboard", "teacher_directory", "teacher_add", "teacher_sample_csv",
+        "staff_roles", "password_change", "logout", "brand_image",
     }
 
     def process_view(self, request, view_func, view_args, view_kwargs):

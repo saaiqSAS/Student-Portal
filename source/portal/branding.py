@@ -34,7 +34,7 @@ def load_branding():
         port = int(port)
     except (TypeError, ValueError):
         port = DEFAULT_BRANDING["port"]
-    if not 1024 <= port <= 65535:
+    if not 1 <= port <= 65535:
         port = DEFAULT_BRANDING["port"]
     return {
         "school_name": name or "Your School",

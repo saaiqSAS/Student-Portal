@@ -1,8 +1,11 @@
 using System;
+using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using Microsoft.Win32;
 
@@ -15,6 +18,7 @@ internal static class StudentPortalServiceSetup
         "before any user signs in. Managed from the Student Portal tray icon.";
     private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunValueName = "SaaiqSASStudentPortalTray";
+    private const string FirewallRuleName = "SaaiqSAS Student Portal";
 
     private const uint SC_MANAGER_ALL_ACCESS = 0xF003F;
     private const uint SERVICE_ALL_ACCESS = 0xF01FF;
@@ -123,6 +127,85 @@ internal static class StudentPortalServiceSetup
         {
             return "Windows error " + code;
         }
+    }
+
+    private static string RunNetsh(string arguments, out int exitCode)
+    {
+        exitCode = -1;
+        try
+        {
+            string netsh = Path.Combine(Environment.SystemDirectory, "netsh.exe");
+            if (!File.Exists(netsh)) netsh = "netsh.exe";
+            ProcessStartInfo info = new ProcessStartInfo();
+            info.FileName = netsh;
+            info.Arguments = arguments;
+            info.UseShellExecute = false;
+            info.CreateNoWindow = true;
+            info.RedirectStandardOutput = true;
+            info.RedirectStandardError = true;
+            using (Process process = new Process())
+            {
+                process.StartInfo = info;
+                process.Start();
+                string output = process.StandardOutput.ReadToEnd();
+                string error = process.StandardError.ReadToEnd();
+                if (!process.WaitForExit(15000))
+                {
+                    try { process.Kill(); } catch { }
+                    return "netsh timed out.";
+                }
+                exitCode = process.ExitCode;
+                return (output + " " + error).Trim();
+            }
+        }
+        catch (Exception error)
+        {
+            return error.Message;
+        }
+    }
+
+    private static int ReadPortalPort(string appHome)
+    {
+        try
+        {
+            string settingsFile = Path.Combine(appHome, "data", "portal_settings.json");
+            if (File.Exists(settingsFile))
+            {
+                string text = File.ReadAllText(settingsFile);
+                Match match = Regex.Match(text, "\"port\"\\s*:\\s*(\\d+)");
+                int port;
+                if (match.Success && int.TryParse(match.Groups[1].Value, out port) && port >= 1 && port <= 65535)
+                {
+                    return port;
+                }
+            }
+        }
+        catch
+        {
+        }
+        return 8765;
+    }
+
+    private static bool ApplyFirewallRule(int port, out string error)
+    {
+        error = "";
+        int ignored;
+        RunNetsh("advfirewall firewall delete rule name=\"" + FirewallRuleName + "\"", out ignored);
+        int addCode;
+        string output = RunNetsh(
+            "advfirewall firewall add rule name=\"" + FirewallRuleName +
+            "\" dir=in action=allow protocol=TCP localport=" + port.ToString(CultureInfo.InvariantCulture) +
+            " profile=any enable=yes",
+            out addCode);
+        if (addCode == 0) return true;
+        error = string.IsNullOrEmpty(output) ? "netsh exited with code " + addCode.ToString(CultureInfo.InvariantCulture) : output;
+        return false;
+    }
+
+    private static void RemoveFirewallRule()
+    {
+        int ignored;
+        RunNetsh("advfirewall firewall delete rule name=\"" + FirewallRuleName + "\"", out ignored);
     }
 
     private static int Finish(string resultPath, int code, string message)
@@ -325,6 +408,16 @@ internal static class StudentPortalServiceSetup
                 return Finish(resultPath, 1, permissionError);
             }
 
+            int port = ReadPortalPort(appHome);
+            string firewallError;
+            bool firewallOk = ApplyFirewallRule(port, out firewallError);
+            string portText = port.ToString(CultureInfo.InvariantCulture);
+            string firewallLine = firewallOk
+                ? "Windows Firewall allows incoming TCP port " + portText +
+                  " so this PC and other devices on your local network can open the portal.\n\n"
+                : "Note: the Windows Firewall rule for TCP port " + portText + " could not be added (" +
+                  firewallError + "). Allow that port in Windows Firewall if other devices need to connect.\n\n";
+
             SERVICE_STATUS_PROCESS status;
             if (!QueryStatus(service, out status))
             {
@@ -360,11 +453,13 @@ internal static class StudentPortalServiceSetup
                     "Background service " + action + " and running.\n\n" +
                     "The portal server now starts automatically when Windows boots, even before anyone signs in. " +
                     "A system tray icon will appear when any user signs in.\n\n" +
+                    firewallLine +
                     "Do not move or rename this Student Portal folder. If you move it, open the Control Panel " +
                     "from the new location and choose Repair background service.");
             }
             return Finish(resultPath, 0,
                 "Background service " + (created ? "installed" : "repaired") + ", but it is not running yet.\n\n" +
+                firewallLine +
                 "Check data\\server.log from the Control Panel or try Start portal.");
         }
         finally
@@ -420,6 +515,7 @@ internal static class StudentPortalServiceSetup
         {
             CloseServiceHandle(scm);
         }
+        RemoveFirewallRule();
         try
         {
             using (RegistryKey runKey = Registry.LocalMachine.OpenSubKey(RunKeyPath, true))
@@ -434,7 +530,7 @@ internal static class StudentPortalServiceSetup
         {
             return Finish(resultPath, 1, "The service was removed, but the startup entry could not be cleaned up: " + error.Message);
         }
-        return Finish(resultPath, 0, "The background service and startup tray entry were removed. Portal data was not deleted.");
+        return Finish(resultPath, 0, "The background service, firewall rule, and startup tray entry were removed. Portal data was not deleted.");
     }
 
     private static int Main(string[] args)

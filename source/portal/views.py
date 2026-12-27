@@ -722,6 +722,56 @@ def teachers(request):
     raise PermissionDenied
 
 
+TEACHER_CSV_HEADERS = ["email", "full_name", "id_card_no", "grade", "class_name", "subjects"]
+
+
+def _teacher_row_matches(profile, assignments, query):
+    user = profile.user
+    parts = [
+        user.get_full_name(), user.username, user.email, profile.id_card_no,
+        profile.get_role_display(), profile.get_smt_position_display(),
+    ]
+    if profile.administrative_office_staff:
+        parts.append("Administrative Office Staff")
+    for assignment in assignments:
+        parts.extend((assignment.grade.name, assignment.class_name, assignment.subject.name))
+    haystack = " ".join(str(part) for part in parts if part).lower()
+    return all(term in haystack for term in query.lower().split())
+
+
+def _save_teacher_form(request, teacher_form, active):
+    data = teacher_form.cleaned_data
+    first, _, last = data["full_name"].strip().partition(" ")
+    office_staff = data["administrative_office_staff"]
+    with transaction.atomic():
+        user = User.objects.create_user(
+            username=data["email"], email=data["email"],
+            first_name=first, last_name=last,
+            password=data["temporary_password"],
+        )
+        profile = user.portal_profile
+        profile.role = Profile.Role.STUDENT_AFFAIRS if office_staff else Profile.Role.TEACHER
+        profile.id_card_no = data["id_card_no"].strip()
+        profile.administrative_office_staff = office_staff
+        profile.must_change_password = True
+        profile.save()
+        for classroom in data["classes"]:
+            for subject in data["subjects"]:
+                TeachingAssignment.objects.create(
+                    year=active, teacher=user, grade=classroom.grade,
+                    class_name=classroom.name, subject=subject,
+                    assigned_by=request.user,
+                )
+        audit(request.user, "teacher.create", "User", user.pk, f"year={active.name}")
+    if office_staff:
+        messages.success(
+            request,
+            f"Administrative Office Staff member {data['full_name']} added to Student Affairs.",
+        )
+    else:
+        messages.success(request, f"Teacher {data['full_name']} added for {active.name}.")
+
+
 @login_required
 @require_http_methods(["GET", "POST"])
 def teacher_directory(request):
@@ -732,63 +782,13 @@ def teacher_directory(request):
     year = current_view_year(request) if role == Profile.Role.ADMIN else active
     read_only = role == Profile.Role.ADMIN and year.pk != active.pk
     can_manage = role == Profile.Role.HUMAN_RESOURCES or not read_only
-    teacher_form = TeacherForm(year=active)
-    import_form = CsvUploadForm()
     if request.method == "POST":
         if not can_manage:
             raise PermissionDenied("Archived academic years are read-only.")
-        action = request.POST.get("action")
-        if action == "add_teacher":
-            teacher_form = TeacherForm(request.POST, year=active)
-            if teacher_form.is_valid():
-                data = teacher_form.cleaned_data
-                first, _, last = data["full_name"].strip().partition(" ")
-                with transaction.atomic():
-                    user = User.objects.create_user(
-                        username=data["email"], email=data["email"],
-                        first_name=first, last_name=last,
-                        password=data["temporary_password"],
-                    )
-                    profile = user.portal_profile
-                    office_staff = data["administrative_office_staff"]
-                    profile.role = (
-                        Profile.Role.STUDENT_AFFAIRS if office_staff else Profile.Role.TEACHER
-                    )
-                    profile.id_card_no = data["id_card_no"].strip()
-                    profile.administrative_office_staff = office_staff
-                    profile.must_change_password = True
-                    profile.save()
-                    for subject in data["subjects"]:
-                        TeachingAssignment.objects.create(
-                            year=active, teacher=user, grade=data["classroom"].grade,
-                            class_name=data["classroom"].name, subject=subject,
-                            assigned_by=request.user,
-                        )
-                    audit(request.user, "teacher.create", "User", user.pk, f"year={active.name}")
-                if office_staff:
-                    messages.success(
-                        request,
-                        f"Administrative Office Staff member {data['full_name']} added to Student Affairs.",
-                    )
-                else:
-                    messages.success(request, f"Teacher {data['full_name']} added for {active.name}.")
-                return redirect("teacher_directory")
-        elif action == "import_teachers":
-            import_form = CsvUploadForm(request.POST, request.FILES)
-            if import_form.is_valid():
-                try:
-                    count = import_teachers_csv(
-                        import_form.cleaned_data["file"], active, request.user,
-                        import_form.cleaned_data["temporary_password"],
-                    )
-                except CsvImportError as exc:
-                    import_form.add_error("file", str(exc))
-                else:
-                    messages.success(request, f"Imported or updated {count} teacher record(s) in {active.name}.")
-                    return redirect("teacher_directory")
-        else:
+        if request.POST.get("action") not in {"add_teacher", "import_teachers"}:
             raise PermissionDenied("Unknown teacher action.")
-
+        return teacher_add(request)
+    query = request.GET.get("q", "").strip()
     profiles = list(
         Profile.objects.filter(role__in=Profile.STAFF_ROLES)
         .select_related("user").order_by("user__last_name", "user__first_name", "user__email")
@@ -801,15 +801,64 @@ def teacher_directory(request):
     by_teacher = {}
     for assignment in assignment_rows:
         by_teacher.setdefault(assignment.teacher_id, []).append(assignment)
-    rows = [
-        {"profile": profile, "assignments": by_teacher.get(profile.user_id, [])}
-        for profile in profiles
-    ]
+    rows = []
+    for profile in profiles:
+        assignments = by_teacher.get(profile.user_id, [])
+        if query and not _teacher_row_matches(profile, assignments, query):
+            continue
+        rows.append({"profile": profile, "assignments": assignments})
     return render(request, "portal/teacher_directory.html", {
-        "teacher_rows": rows, "teacher_form": teacher_form, "import_form": import_form,
-        "can_manage": can_manage, "year": year,
-        "has_classes": SchoolClass.objects.filter(year=active).exists(),
+        "teacher_rows": rows, "can_manage": can_manage, "year": year, "query": query,
     })
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def teacher_add(request):
+    role = role_of(request.user)
+    if role not in (Profile.Role.ADMIN, Profile.Role.HUMAN_RESOURCES):
+        raise PermissionDenied("Administrator or Human Resources access required.")
+    year = get_active_year()
+    force_current_view(request)
+    teacher_form = TeacherForm(year=year)
+    import_form = CsvUploadForm()
+    if request.method == "POST":
+        action = request.POST.get("action") or "add_teacher"
+        if action == "add_teacher":
+            teacher_form = TeacherForm(request.POST, year=year)
+            if teacher_form.is_valid():
+                _save_teacher_form(request, teacher_form, year)
+                return redirect("teacher_directory")
+        elif action == "import_teachers":
+            import_form = CsvUploadForm(request.POST, request.FILES)
+            if import_form.is_valid():
+                try:
+                    count = import_teachers_csv(
+                        import_form.cleaned_data["file"], year, request.user,
+                        import_form.cleaned_data["temporary_password"],
+                    )
+                except CsvImportError as exc:
+                    import_form.add_error("file", str(exc))
+                else:
+                    messages.success(request, f"Imported or updated {count} teacher record(s) in {year.name}.")
+                    return redirect("teacher_directory")
+        else:
+            raise PermissionDenied("Unknown teacher action.")
+    return render(request, "portal/teacher_form.html", {
+        "teacher_form": teacher_form, "import_form": import_form, "year": year,
+        "has_classes": SchoolClass.objects.filter(year=year).exists(),
+    })
+
+
+@login_required
+def teacher_sample_csv(request):
+    if role_of(request.user) not in (Profile.Role.ADMIN, Profile.Role.HUMAN_RESOURCES):
+        raise PermissionDenied("Administrator or Human Resources access required.")
+    response = HttpResponse(content_type="text/csv; charset=utf-8")
+    response["Content-Disposition"] = 'attachment; filename="teacher-import-sample.csv"'
+    writer = csv.writer(response)
+    writer.writerow(TEACHER_CSV_HEADERS)
+    return response
 
 
 def _assign_staff_role(actor, profile, role, smt_position=""):

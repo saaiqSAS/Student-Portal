@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import queue
 import shutil
+import socket
 import sqlite3
 import sys
 import threading
@@ -116,7 +117,53 @@ def _valid_port(value, fallback=8765):
         port = int(value)
     except (TypeError, ValueError):
         return fallback
-    return port if 1024 <= port <= 65535 else fallback
+    return port if 1 <= port <= 65535 else fallback
+
+
+_LOCAL_IP = {"value": "", "checked_at": 0.0}
+
+
+def _detect_local_ip():
+    candidates = []
+    try:
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            probe.connect(("10.255.255.255", 1))
+            candidates.append(probe.getsockname()[0])
+        finally:
+            probe.close()
+    except OSError:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            candidates.append(info[4][0])
+    except OSError:
+        pass
+    for address in candidates:
+        if (address and address != "0.0.0.0" and not address.startswith("127.")
+                and not address.startswith("169.254.")):
+            return address
+    for address in candidates:
+        if address and address != "0.0.0.0" and not address.startswith("127."):
+            return address
+    return "127.0.0.1"
+
+
+def local_ip(max_age=10.0):
+    """Return this PC's LAN IPv4 address, falling back to loopback."""
+    now = time.time()
+    cached = _LOCAL_IP["value"]
+    if cached and now - _LOCAL_IP["checked_at"] < max_age:
+        return cached
+    value = _detect_local_ip()
+    _LOCAL_IP["value"] = value
+    _LOCAL_IP["checked_at"] = now
+    return value
+
+
+def portal_url(port, host=None):
+    """Build the browser URL for the portal using this PC's network address."""
+    return "http://%s:%s/" % (host or local_ip(), _valid_port(port))
 
 
 def _parse_utc(text):
@@ -162,7 +209,7 @@ def classify_status(service_info, state_data, health, fallback_port=8765, now=No
     port = fallback_port
     if installed_here and scm_state in service_control.ACTIVE_SERVICE_STATES:
         port = _valid_port(data.get("port"), fallback_port)
-    url = "http://127.0.0.1:%s/" % port
+    url = portal_url(port)
 
     if service_error and not service_exists:
         key, label = "error", "Service unavailable"
@@ -258,7 +305,7 @@ def classify_status(service_info, state_data, health, fallback_port=8765, now=No
 
 
 def probe_port(port, timeout=1.2):
-    """Return (ok, error) for the local portal HTTP endpoint."""
+    """Return (ok, error) for the portal's local loopback health endpoint."""
     try:
         request = urllib.request.Request(
             "http://127.0.0.1:%s/login/" % int(port),
@@ -487,7 +534,7 @@ class PortalManager:
         self.color_preview.grid(row=2, column=3, sticky="e", padx=(6, 0), pady=1)
         ttk.Label(card, text="Server port", style="Card.TLabel").grid(row=3, column=0, sticky="w", pady=1)
         ttk.Entry(card, textvariable=self.port_var, width=14).grid(row=3, column=1, sticky="w", padx=(12, 0), pady=1)
-        ttk.Label(card, text="Local PC only", style="Card.TLabel", foreground="#777").grid(row=3, column=2, sticky="w", padx=9)
+        ttk.Label(card, text="This PC + local network", style="Card.TLabel", foreground="#777").grid(row=3, column=2, sticky="w", padx=9)
         self._logo_row(card, 4, "School logo", "logo_mark")
         self._logo_row(card, 5, "Logo with name", "logo_full")
         self.save_button = ttk.Button(card, text="Save school settings", style="Primary.TButton", command=self._save)
@@ -538,7 +585,8 @@ class PortalManager:
         ttk.Button(maintenance, text="Open tools folder", command=self._open_tools).grid(row=1, column=2, sticky="ew", padx=(7, 0))
         for column in range(3):
             maintenance.columnconfigure(column, weight=1)
-        ttk.Label(outer, text="Portal files and records stay on this PC. For other devices, use an HTTPS reverse proxy.",
+        ttk.Label(outer, text="Portal files and records stay on this PC. Other devices on your local network can open "
+                              "the portal while it is running.",
                   style="Sub.TLabel", wraplength=660).pack(anchor="w", pady=(5, 0))
         ttk.Label(outer, text="Powered by saaiqSAS Student Portal", style="Footer.TLabel").pack(anchor="center", pady=(1, 0))
 
@@ -640,7 +688,7 @@ class PortalManager:
         try:
             port = int(self.port_var.get().strip())
         except ValueError:
-            messagebox.showerror("Check the port", "Enter a number from 1024 to 65535.", parent=self.root)
+            messagebox.showerror("Check the port", "Enter a number from 1 to 65535.", parent=self.root)
             return False
         if not name or len(name) > 100:
             messagebox.showerror("Check the school name", "Enter a school name of 1 to 100 characters.", parent=self.root)
@@ -648,8 +696,8 @@ class PortalManager:
         if len(color) != 7 or color[0] != "#" or any(c not in "0123456789abcdefABCDEF" for c in color[1:]):
             messagebox.showerror("Check the color", "Use a hex color such as #9900CC.", parent=self.root)
             return False
-        if not 1024 <= port <= 65535:
-            messagebox.showerror("Check the port", "Enter a port from 1024 to 65535.", parent=self.root)
+        if not 1 <= port <= 65535:
+            messagebox.showerror("Check the port", "Enter a port from 1 to 65535.", parent=self.root)
             return False
         branding_dir = self.data_dir / "branding"
         branding_dir.mkdir(parents=True, exist_ok=True)
@@ -718,7 +766,7 @@ class PortalManager:
         return False, str(result)
 
     def _url(self):
-        return "http://127.0.0.1:%s/" % _valid_port(self.settings.get("port", 8765))
+        return portal_url(self.settings.get("port", 8765))
 
     def _tray_logo_path(self):
         filename = str(self.settings.get("logo_mark") or "")
@@ -879,7 +927,7 @@ class PortalManager:
         self._pending_deadline = time.time() + (PENDING_TIMEOUT_SECONDS if timeout is None else timeout)
 
     def _open_target(self, target, port):
-        base = "http://127.0.0.1:%s/" % _valid_port(port)
+        base = portal_url(port)
         webbrowser.open(base + ("setup/" if target == "setup" else ""))
 
     def _refresh_state_once(self):
@@ -1213,7 +1261,7 @@ class PortalManager:
     def _open_portal(self):
         status = self._status or {}
         port = status.get("port") if status.get("installed_here") else self._configured_port()
-        webbrowser.open("http://127.0.0.1:%s/" % _valid_port(port, self._configured_port()))
+        webbrowser.open(portal_url(_valid_port(port, self._configured_port())))
 
     def _open_portal_for_tray(self):
         status = self._live_status()
@@ -1312,6 +1360,8 @@ class PortalManager:
             ("bullet", "Keeps running when the Control Panel window is closed. A tray icon lets you open "
                        "it, start or stop the server, or quit."),
             ("bullet", "Restarts the portal server automatically once if it stops unexpectedly."),
+            ("bullet", "Opens the portal's TCP port in Windows Firewall so this PC and other devices on the local "
+                       "network can open it."),
             ("subhead", "Before you continue"),
             ("bullet", "Do not move or rename this Student Portal folder. The service is tied to this exact location:"),
             ("warning", "Current folder (do not move or rename it):\n" + str(self.home)),
@@ -1397,7 +1447,8 @@ class PortalManager:
             return
         blocks = [
             ("normal", "The portal server will be stopped, and the portal will no longer start automatically "
-                       "when Windows boots. The all-user tray startup entry is removed too."),
+                       "when Windows boots. The Windows Firewall rule and the all-user tray startup entry are "
+                       "removed too."),
             ("normal", "Your school data, accounts, settings, logos, and backups in the data folder are not touched."),
             ("warning", "Administrator permission (UAC) is required to remove the service. You can install it "
                         "again at any time."),

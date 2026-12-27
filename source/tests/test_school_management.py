@@ -1,3 +1,6 @@
+import csv
+import io
+
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
@@ -212,7 +215,7 @@ class TeacherManagementTests(TestCase):
             "id_card_no": "ID-NEW",
             "email": "new-teacher@example.com",
             "temporary_password": "L#8mQ2!vR6pZ9",
-            "classroom": classroom.pk,
+            "classes": [classroom.pk],
             "subjects": [self.math.pk],
         })
 
@@ -294,6 +297,230 @@ class TeacherManagementTests(TestCase):
         self.assertEqual(response.status_code, 302)
         assignment.refresh_from_db()
         self.assertFalse(assignment.active)
+
+    def _staff_user(self, email, first_name, last_name, id_card_no="ID-1",
+                    role=Profile.Role.TEACHER):
+        user = User.objects.create_user(
+            username=email, email=email, first_name=first_name, last_name=last_name,
+            password="safe-test-password",
+        )
+        user.portal_profile.role = role
+        user.portal_profile.id_card_no = id_card_no
+        user.portal_profile.save()
+        return user
+
+    def _admin(self):
+        admin = User.objects.create_superuser(
+            username="school-admin@example.com", email="school-admin@example.com",
+            password="safe-admin-password",
+        )
+        self.client.force_login(admin)
+        return admin
+
+    def test_teacher_list_like_students_supports_search_and_add_button(self):
+        classroom = SchoolClass.objects.create(year=self.year, grade=self.grade, name="5B")
+        mariyam = self._staff_user("mariyam@example.com", "Mariyam", "Teacher", "ID-100")
+        self._staff_user("ibrahim@example.com", "Ibrahim", "Office", "ID-200")
+        TeachingAssignment.objects.create(
+            year=self.year, teacher=mariyam, grade=self.grade, class_name=classroom.name,
+            subject=self.math,
+        )
+        self._admin()
+
+        page = self.client.get(reverse("teacher_directory"))
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, 'name="q"')
+        self.assertContains(page, reverse("teacher_add"))
+        self.assertContains(page, "Add teacher")
+        self.assertContains(page, "Mathematics")
+        self.assertNotContains(page, 'value="add_teacher"')
+
+        by_subject = self.client.get(reverse("teacher_directory"), {"q": "mathematics"})
+        self.assertContains(by_subject, "Mariyam Teacher")
+        self.assertNotContains(by_subject, "Ibrahim Office")
+
+        by_name = self.client.get(reverse("teacher_directory"), {"q": "Ibrahim Office"})
+        self.assertContains(by_name, "Ibrahim Office")
+        self.assertNotContains(by_name, "Mariyam Teacher")
+
+        by_id = self.client.get(reverse("teacher_directory"), {"q": "ID-200"})
+        self.assertContains(by_id, "Ibrahim Office")
+        self.assertNotContains(by_id, "Mariyam Teacher")
+
+    def test_teacher_add_page_contains_form_csv_import_and_sample_export(self):
+        SchoolClass.objects.create(year=self.year, grade=self.grade, name="5B")
+        self._admin()
+        page = self.client.get(reverse("teacher_add"))
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, 'name="action" value="add_teacher"')
+        for field in ("full_name", "id_card_no", "email", "temporary_password", "classes", "subjects"):
+            self.assertContains(page, f'name="{field}"')
+        self.assertContains(page, 'name="administrative_office_staff"')
+        self.assertNotContains(page, 'name="classroom"')
+        self.assertNotContains(page, "Grade / class")
+        self.assertContains(page, "Grade 5 5B")
+        self.assertContains(page, 'class="check-grid-box"')
+        self.assertNotContains(page, 'class="check-grid"')
+        self.assertContains(page, 'name="action" value="import_teachers"')
+        self.assertContains(page, 'enctype="multipart/form-data"')
+        self.assertContains(page, 'type="file"')
+        self.assertContains(page, reverse("teacher_sample_csv"))
+        self.assertContains(page, "Export sample CSV")
+
+    def test_teacher_sample_csv_has_all_import_headers(self):
+        self._admin()
+        response = self.client.get(reverse("teacher_sample_csv"))
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("text/csv", response["Content-Type"])
+        self.assertIn("attachment", response["Content-Disposition"])
+        self.assertIn('filename="teacher-import-sample.csv"', response["Content-Disposition"])
+        rows = list(csv.reader(io.StringIO(response.content.decode("utf-8"))))
+        self.assertEqual(rows, [[
+            "email", "full_name", "id_card_no", "grade", "class_name", "subjects",
+        ]])
+
+    def test_teacher_add_page_creates_teacher_and_redirects_to_list(self):
+        classroom = SchoolClass.objects.create(year=self.year, grade=self.grade, name="5B")
+        self._admin()
+        response = self.client.post(reverse("teacher_add"), {
+            "action": "add_teacher",
+            "full_name": "New Teacher",
+            "id_card_no": "ID-NEW",
+            "email": "new-teacher@example.com",
+            "temporary_password": "L#8mQ2!vR6pZ9",
+            "classes": [classroom.pk],
+            "subjects": [self.math.pk],
+        })
+        self.assertRedirects(response, reverse("teacher_directory"))
+        teacher = User.objects.get(email="new-teacher@example.com")
+        self.assertEqual(teacher.portal_profile.role, Profile.Role.TEACHER)
+        self.assertEqual(teacher.portal_profile.id_card_no, "ID-NEW")
+        self.assertTrue(TeachingAssignment.objects.filter(
+            year=self.year, teacher=teacher, grade=self.grade, subject=self.math,
+            class_name="5B", active=True,
+        ).exists())
+
+    def test_teacher_add_page_lists_all_classes_and_assigns_multiple_across_grades(self):
+        other_grade = Grade.objects.create(name="Grade 7", sort_order=7)
+        GradeSubject.objects.create(grade=other_grade, subject=self.math)
+        GradeSubject.objects.create(grade=other_grade, subject=self.science)
+        class_5b = SchoolClass.objects.create(year=self.year, grade=self.grade, name="5B")
+        class_5c = SchoolClass.objects.create(year=self.year, grade=self.grade, name="5C")
+        class_7a = SchoolClass.objects.create(year=self.year, grade=other_grade, name="7A")
+        old_year = AcademicYear.objects.create(name="Test Teachers 2025")
+        SchoolClass.objects.create(year=old_year, grade=self.grade, name="Old Class")
+        self._admin()
+
+        page = self.client.get(reverse("teacher_add"))
+        self.assertContains(page, "5B")
+        self.assertContains(page, "5C")
+        self.assertContains(page, "7A")
+        self.assertNotContains(page, "Old Class")
+        self.assertContains(page, "Classes")
+
+        response = self.client.post(reverse("teacher_add"), {
+            "action": "add_teacher",
+            "full_name": "Multi Class Teacher",
+            "id_card_no": "ID-MULTI",
+            "email": "multi-teacher@example.com",
+            "temporary_password": "L#8mQ2!vR6pZ9",
+            "classes": [class_5b.pk, class_5c.pk, class_7a.pk],
+            "subjects": [self.math.pk, self.science.pk],
+        })
+        self.assertRedirects(response, reverse("teacher_directory"))
+        teacher = User.objects.get(email="multi-teacher@example.com")
+        rows = set(TeachingAssignment.objects.filter(
+            year=self.year, teacher=teacher, active=True,
+        ).values_list("grade_id", "class_name", "subject_id"))
+        expected = {
+            (self.grade.pk, "5B", self.math.pk), (self.grade.pk, "5B", self.science.pk),
+            (self.grade.pk, "5C", self.math.pk), (self.grade.pk, "5C", self.science.pk),
+            (other_grade.pk, "7A", self.math.pk), (other_grade.pk, "7A", self.science.pk),
+        }
+        self.assertEqual(rows, expected)
+
+    def test_teacher_add_rejects_class_without_subject_enabled_for_its_grade(self):
+        other_grade = Grade.objects.create(name="Grade 7", sort_order=7)
+        GradeSubject.objects.create(grade=other_grade, subject=self.math)
+        class_5b = SchoolClass.objects.create(year=self.year, grade=self.grade, name="5B")
+        class_7a = SchoolClass.objects.create(year=self.year, grade=other_grade, name="7A")
+        self._admin()
+
+        response = self.client.post(reverse("teacher_add"), {
+            "action": "add_teacher",
+            "full_name": "Blocked Teacher",
+            "id_card_no": "ID-BLOCK",
+            "email": "blocked-teacher@example.com",
+            "temporary_password": "L#8mQ2!vR6pZ9",
+            "classes": [class_5b.pk, class_7a.pk],
+            "subjects": [self.math.pk, self.science.pk],
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Science is not enabled for Grade 7.")
+        self.assertFalse(User.objects.filter(email="blocked-teacher@example.com").exists())
+        self.assertFalse(TeachingAssignment.objects.exists())
+
+    def test_teacher_add_requires_at_least_one_class_for_teacher(self):
+        self._admin()
+        response = self.client.post(reverse("teacher_add"), {
+            "action": "add_teacher",
+            "full_name": "No Class Teacher",
+            "id_card_no": "ID-NOCLASS",
+            "email": "no-class@example.com",
+            "temporary_password": "L#8mQ2!vR6pZ9",
+            "subjects": [self.math.pk],
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Choose at least one class for a teacher.")
+        self.assertFalse(User.objects.filter(email="no-class@example.com").exists())
+
+    def test_teacher_add_page_imports_csv(self):
+        self._admin()
+        upload = SimpleUploadedFile(
+            "teachers.csv",
+            b"email,full_name,id_card_no,grade,class_name,subjects\n"
+            b"csv-teacher@example.com,CSV Teacher,ID-CSV,Grade 5,5B,Mathematics|Science\n",
+            content_type="text/csv",
+        )
+        response = self.client.post(reverse("teacher_add"), {
+            "action": "import_teachers",
+            "file": upload,
+            "temporary_password": "X7!Zp2#qR9$w",
+        })
+        self.assertRedirects(response, reverse("teacher_directory"))
+        teacher = User.objects.get(email="csv-teacher@example.com")
+        self.assertEqual(teacher.portal_profile.id_card_no, "ID-CSV")
+        self.assertEqual(
+            set(TeachingAssignment.objects.filter(
+                year=self.year, teacher=teacher, active=True,
+            ).values_list("subject__name", flat=True)),
+            {"Mathematics", "Science"},
+        )
+
+    def test_human_resources_can_use_teacher_add_and_sample_csv(self):
+        human_resources = self._staff_user(
+            "hr@example.com", "Human", "Resources", "ID-HR", role=Profile.Role.HUMAN_RESOURCES,
+        )
+        self.client.force_login(human_resources)
+        self.assertEqual(self.client.get(reverse("teacher_directory")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("teacher_add")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("teacher_sample_csv")).status_code, 200)
+
+    def test_archived_year_teacher_list_is_read_only(self):
+        past = AcademicYear.objects.create(name="Test Teachers 2025")
+        self._admin()
+        page = self.client.get(reverse("teacher_directory"), {"year": past.pk})
+        self.assertEqual(page.status_code, 200)
+        self.assertNotContains(page, "Add teacher")
+        self.client.raise_request_exception = False
+        response = self.client.post(reverse("teacher_directory"), {
+            "action": "add_teacher",
+            "full_name": "Archived Teacher",
+            "id_card_no": "ID-PAST",
+            "email": "archived@example.com",
+            "temporary_password": "L#8mQ2!vR6pZ9",
+        })
+        self.assertEqual(response.status_code, 403)
 
 
 @override_settings(STORAGES={
