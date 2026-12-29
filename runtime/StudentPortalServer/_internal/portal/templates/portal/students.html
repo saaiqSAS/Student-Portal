@@ -14,7 +14,7 @@
   {% if can_import %}
   <details class="csv-import">
     <summary>Import or update students from CSV</summary>
-    <p class="muted">Use the exported student roster headers (including index, ID number, name, grade, class_name, and login_email). Existing records are matched by index, ID number, or login email; CSV dates must use YYYY-MM-DD. A temporary password is needed only for new login accounts.</p>
+    <p class="muted">Use the exported student roster headers (including index, ID number, name, grade, class_name, and login_email). Existing records are matched by index, ID number, or login email; CSV dates must use YYYY-MM-DD. A temporary password is optional: leave it blank to use each new login account's ID number as the default, or enter one if a new login has no ID number.</p>
     <form method="post" enctype="multipart/form-data" class="form-grid">
       {% csrf_token %}<input type="hidden" name="action" value="import_students">
       {{ import_form.as_p }}
@@ -40,6 +40,7 @@
           <td class="actions-cell">
             <a class="text-link" href="{% url 'student_detail' student.pk %}">View</a>
             {% if role == 'admin' or role == 'smt' or role == 'student_affairs' %}{% if not portal_year.read_only %} · <a class="text-link" href="{% url 'student_edit' student.pk %}">Edit</a>{% endif %} · <a class="text-link" href="{% url 'student_history' student.pk %}">History</a>{% endif %}
+            {% if role == 'admin' and student.user_id and student.user.is_active and not student.user.is_superuser and student.user.portal_profile.role == 'student' %} · <a class="text-link" href="{% url 'student_password_reset' student.pk %}">Reset password</a>{% endif %}
           </td>
         </tr>
         {% empty %}

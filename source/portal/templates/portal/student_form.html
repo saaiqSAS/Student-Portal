@@ -61,7 +61,7 @@
   {% if form.has_linked_account %}
   <p class="muted">This student is linked to the portal account <b>{{ form.instance.user.email|default:form.instance.user.username }}</b>. Manage the login from <a class="text-link" href="{% url 'access' %}">Access &amp; accounts</a>.</p>
   {% else %}
-  <p class="muted">A portal login is optional. Enter an email and temporary password to create a student account at the same time; the student must change the password at first sign-in.</p>
+  <p class="muted">A portal login is optional. Enter an email to create a student account at the same time. Leave the temporary password blank to use the student's ID number as the default, or enter another password that follows the rules. The student must change the password at first sign-in.</p>
   <div class="form-grid">
     <p>{{ form.account_email.label_tag }}{{ form.account_email }}{% if form.account_email.help_text %}<span class="helptext">{{ form.account_email.help_text }}</span>{% endif %}{{ form.account_email.errors }}</p>
     <p>{{ form.account_password.label_tag }}{{ form.account_password }}{% if form.account_password.help_text %}<span class="helptext">{{ form.account_password.help_text }}</span>{% endif %}{{ form.account_password.errors }}</p>

@@ -67,10 +67,7 @@ DATABASES = {"default": {
 }}
 
 AUTH_PASSWORD_VALIDATORS = [
-    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
-    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
-    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
-    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+    {"NAME": "portal.password_validation.PortalPasswordValidator"},
 ]
 AUTH_USER_MODEL = "auth.User"
 LOGIN_URL = "login"

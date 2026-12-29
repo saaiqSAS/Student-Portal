@@ -18,22 +18,23 @@ from django.core.validators import validate_email
 from django.db import IntegrityError, connections, transaction
 from django.db.models import Count, Q
 from django.http import HttpResponse
-from django.shortcuts import get_object_or_404, redirect, render
+from django.shortcuts import get_object_or_404, redirect, render, reverse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
 
 from .branding import load_branding
 from .forms import (
-    AcademicYearForm, AccountForm, ClassStudentForm, ClassTeachingAssignmentForm,
-    CsvImportForm, CsvUploadForm, GradeForm, GradeSubjectsForm, InitialAdminForm,
-    PasswordResetForm, ProgramForm, RoleUpdateForm, SchoolClassForm, SmtScopeForm,
-    StaffRoleForm, StudentForm, SubjectForm, TeacherForm, TeachingAssignmentForm,
+    AcademicYearForm, AccountForm, AdminPasswordResetForm, ClassStudentForm,
+    ClassTeachingAssignmentForm, CsvImportForm, CsvUploadForm, GradeForm, GradeSubjectsForm,
+    InitialAdminForm, PasswordResetForm, ProgramForm, RoleUpdateForm, SchoolClassForm,
+    SmtScopeForm, StaffRoleForm, StudentForm, SubjectForm, TeacherForm, TeachingAssignmentForm,
 )
 from .models import (
     AcademicYear, AuditEvent, EnrollmentHistory, Grade, GradeSubject, Objective, Program,
     ProgramGrade, Profile, Progress, ProgressEvent, SchoolClass, Student, Subject, Task,
     TeachingAssignment,
 )
+from .password_defaults import default_password_for_user
 from .years import (
     current_active_year, current_view_year, force_current_view, get_active_year, is_admin_user,
     reset_view_year, view_is_past,
@@ -215,16 +216,20 @@ def import_students_csv(upload, year, actor, temporary_password=""):
             if email:
                 if user and user.portal_profile.role != Profile.Role.STUDENT:
                     raise CsvImportError(f"Row {line}: {email} belongs to a non-student account.")
-                if not user and not temporary_password:
+                default_password = (
+                    values.get("id_no") or (student.id_no if student else "") or ""
+                ).strip()
+                new_password = temporary_password or default_password
+                if not user and not new_password:
                     raise CsvImportError(
-                        f"Row {line}: {email} is a new login and requires a temporary password."
+                        f"Row {line}: {email} is a new login and requires a temporary password or an ID number for the default password."
                     )
                 if not user:
                     name_parts = (values.get("full_name") or email).split(maxsplit=1)
                     user = User.objects.create_user(
                         username=email, email=email, first_name=name_parts[0],
                         last_name=name_parts[1] if len(name_parts) > 1 else "",
-                        password=temporary_password,
+                        password=new_password,
                     )
                     user.portal_profile.role = Profile.Role.STUDENT
                     user.portal_profile.must_change_password = True
@@ -305,10 +310,7 @@ def import_teachers_csv(upload, year, actor, temporary_password=""):
             user = User.objects.filter(Q(username__iexact=email) | Q(email__iexact=email)).first()
             if user and user.portal_profile.role not in Profile.STAFF_ROLES:
                 raise CsvImportError(f"Row {line}: {email} belongs to a non-teacher account.")
-            if not user and not temporary_password:
-                raise CsvImportError(
-                    f"Row {line}: {email} is a new login and requires a temporary password."
-                )
+            new_password = temporary_password or id_card_no
             grade = Grade.objects.filter(name__iexact=grade_name, active=True).first()
             if not grade:
                 raise CsvImportError(f"Row {line}: active grade '{grade_name}' does not exist.")
@@ -330,7 +332,7 @@ def import_teachers_csv(upload, year, actor, temporary_password=""):
                 user = User.objects.create_user(
                     username=email, email=email, first_name=parts[0],
                     last_name=parts[1] if len(parts) > 1 else "",
-                    password=temporary_password,
+                    password=new_password,
                 )
                 user.portal_profile.role = Profile.Role.TEACHER
                 user.portal_profile.must_change_password = True
@@ -634,7 +636,14 @@ def student_detail(request, pk):
     can_edit = student.year_id == get_active_year().pk and role_of(request.user) in (
         Profile.Role.ADMIN, Profile.Role.SMT, Profile.Role.STUDENT_AFFAIRS,
     )
-    return render(request, "portal/student_detail.html", {"student": student, "can_edit": can_edit})
+    can_reset_password = bool(
+        role_of(request.user) == Profile.Role.ADMIN and student.user_id
+        and student.user.is_active and not student.user.is_superuser
+        and role_of(student.user) == Profile.Role.STUDENT
+    )
+    return render(request, "portal/student_detail.html", {
+        "student": student, "can_edit": can_edit, "can_reset_password": can_reset_password,
+    })
 
 
 @login_required
@@ -680,6 +689,78 @@ def student_history(request, pk):
         raise PermissionDenied("Student history is outside your scope.")
     history = student.enrollment_history.select_related("changed_by")
     return render(request, "portal/history.html", {"student": student, "history": history})
+
+
+def _reset_account_password(
+    request, target, *, target_label, target_role, is_student, default_password,
+    default_label, back_url, back_label, source,
+):
+    if role_of(request.user) != Profile.Role.ADMIN:
+        raise PermissionDenied("Administrator access required.")
+    if not target.is_active:
+        messages.error(request, "This account is inactive. Activate it before resetting the password.")
+        return redirect(back_url)
+    default_password = (default_password or "").strip()
+    form = AdminPasswordResetForm(
+        request.POST or None,
+        default_password=default_password,
+        default_label=default_label,
+    )
+    if request.method == "POST" and form.is_valid():
+        password = form.cleaned_data["temporary_password"]
+        used_default = bool(default_password and password == default_password)
+        with transaction.atomic():
+            target.set_password(password)
+            target.save(update_fields=["password"])
+            profile = getattr(target, "portal_profile", None)
+            if profile is not None:
+                profile.must_change_password = True
+                profile.save(update_fields=["must_change_password"])
+            audit(
+                request.user, "account.password_reset", "User", target.pk,
+                f"target={target.username}; source={source}; default={'yes' if used_default else 'no'}",
+            )
+        suffix = f" using the default {default_label.lower()}" if used_default else ""
+        messages.success(
+            request,
+            f"Temporary password set for {target_label}{suffix}. They must change it at next sign-in.",
+        )
+        return redirect(back_url)
+    return render(request, "portal/account_password_reset.html", {
+        "form": form,
+        "target_label": target_label,
+        "target_account": target.email or target.username,
+        "target_role": target_role,
+        "back_url": back_url,
+        "back_label": back_label,
+        "default_password": default_password,
+        "default_label": default_label,
+        "show_staff_password_warning": not is_student,
+    })
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def student_password_reset(request, pk):
+    if role_of(request.user) != Profile.Role.ADMIN:
+        raise PermissionDenied("Administrator access required.")
+    student = get_object_or_404(Student.objects.select_related("user"), pk=pk)
+    if not student.user_id:
+        messages.error(request, "This student does not have a linked portal login.")
+        return redirect("student_detail", pk=student.pk)
+    if student.user.is_superuser or role_of(student.user) != Profile.Role.STUDENT:
+        raise PermissionDenied("Only student account passwords can be reset here.")
+    return _reset_account_password(
+        request, student.user,
+        target_label=student.display_name,
+        target_role="Student",
+        is_student=True,
+        default_password=(student.id_no or "").strip(),
+        default_label="ID number",
+        back_url=reverse("student_detail", args=[student.pk]),
+        back_label="Back to student",
+        source="student page",
+    )
 
 
 @login_required
@@ -747,7 +828,7 @@ def _save_teacher_form(request, teacher_form, active):
         user = User.objects.create_user(
             username=data["email"], email=data["email"],
             first_name=first, last_name=last,
-            password=data["temporary_password"],
+            password=data.get("temporary_password") or data["id_card_no"].strip(),
         )
         profile = user.portal_profile
         profile.role = Profile.Role.STUDENT_AFFAIRS if office_staff else Profile.Role.TEACHER
@@ -809,6 +890,7 @@ def teacher_directory(request):
         rows.append({"profile": profile, "assignments": assignments})
     return render(request, "portal/teacher_directory.html", {
         "teacher_rows": rows, "can_manage": can_manage, "year": year, "query": query,
+        "can_reset_passwords": role == Profile.Role.ADMIN,
     })
 
 
@@ -859,6 +941,29 @@ def teacher_sample_csv(request):
     writer = csv.writer(response)
     writer.writerow(TEACHER_CSV_HEADERS)
     return response
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def teacher_password_reset(request, pk):
+    if role_of(request.user) != Profile.Role.ADMIN:
+        raise PermissionDenied("Administrator access required.")
+    profile = get_object_or_404(
+        Profile.objects.select_related("user"),
+        pk=pk, role__in=Profile.STAFF_ROLES, user__is_superuser=False,
+    )
+    target = profile.user
+    return _reset_account_password(
+        request, target,
+        target_label=target.get_full_name().strip() or target.username,
+        target_role=profile.get_role_display(),
+        is_student=False,
+        default_password=(profile.id_card_no or "").strip(),
+        default_label="ID card number",
+        back_url=reverse("teacher_directory"),
+        back_label="Back to teacher list",
+        source="teacher page",
+    )
 
 
 def _assign_staff_role(actor, profile, role, smt_position=""):
@@ -1272,12 +1377,23 @@ def access(request):
             password_form = PasswordResetForm(request.POST)
             if password_form.is_valid():
                 target = password_form.cleaned_data["user"]
-                target.set_password(password_form.cleaned_data["temporary_password"])
-                target.save(update_fields=["password"])
-                target.portal_profile.must_change_password = True
-                target.portal_profile.save(update_fields=["must_change_password"])
-                audit(request.user, "account.password_reset", "User", target.pk)
-                messages.success(request, "Temporary password set. The user must change it at next sign-in.")
+                default_password = default_password_for_user(target)
+                password = password_form.cleaned_data["temporary_password"] or default_password
+                used_default = bool(default_password and password == default_password)
+                with transaction.atomic():
+                    target.set_password(password)
+                    target.save(update_fields=["password"])
+                    target.portal_profile.must_change_password = True
+                    target.portal_profile.save(update_fields=["must_change_password"])
+                    audit(
+                        request.user, "account.password_reset", "User", target.pk,
+                        f"target={target.username}; source=access; default={'yes' if used_default else 'no'}",
+                    )
+                suffix = " (default ID used)" if used_default else ""
+                messages.success(
+                    request,
+                    f"Temporary password set{suffix}. The user must change it at next sign-in.",
+                )
                 return redirect("access")
         elif action == "deactivate":
             target = get_object_or_404(User, pk=request.POST.get("user"), is_superuser=False)
@@ -1332,6 +1448,262 @@ def access(request):
         "users": users, "smt_users": users.filter(portal_profile__role=Profile.Role.SMT)})
 
 
+class ProgramStructureError(ValueError):
+    pass
+
+
+def _program_has_progress(task):
+    return task.progress.exists() or task.progress_events.exists()
+
+
+def _plan_task_sync(existing_tasks, incoming_tasks):
+    """Match submitted task lines to existing task rows so recorded progress stays attached."""
+    existing = list(existing_tasks)
+    by_id = {task.pk: task for task in existing}
+    used = set()
+    assigned = {}
+    for index, incoming in enumerate(incoming_tasks):
+        task_id = incoming.get("id")
+        if task_id and task_id in by_id and task_id not in used:
+            assigned[index] = by_id[task_id]
+            used.add(task_id)
+    for index, incoming in enumerate(incoming_tasks):
+        if index in assigned:
+            continue
+        title = incoming["title"].strip()
+        for task in existing:
+            if task.pk in used:
+                continue
+            if task.title.strip() == title:
+                assigned[index] = task
+                used.add(task.pk)
+                break
+    remaining = iter(task for task in existing if task.pk not in used)
+    for index in range(len(incoming_tasks)):
+        if index in assigned:
+            continue
+        task = next(remaining, None)
+        if task is None:
+            break
+        assigned[index] = task
+        used.add(task.pk)
+    deletions = [task for task in existing if task.pk not in used]
+    return assigned, deletions
+
+
+def _validate_program_structure_edit(program, blocks):
+    incoming_grade_ids = {block["grade_id"] for block in blocks}
+    existing_pgs = list(program.grade_blocks.prefetch_related("objectives__tasks"))
+    by_grade = {pg.grade_id: pg for pg in existing_pgs}
+    for pg in existing_pgs:
+        if pg.grade_id in incoming_grade_ids:
+            continue
+        for objective in pg.objectives.all():
+            for task in objective.tasks.all():
+                if _program_has_progress(task):
+                    raise ProgramStructureError(
+                        f"Cannot remove {pg.grade} because the task “{task.title}” already has student progress. "
+                        "Keep that grade, or archive the program instead."
+                    )
+    for block in blocks:
+        pg = by_grade.get(block["grade_id"])
+        if pg is None:
+            continue
+        existing_objs = list(pg.objectives.prefetch_related("tasks"))
+        by_id = {objective.pk: objective for objective in existing_objs}
+        kept_ids = set()
+        for incoming in block["objectives"]:
+            objective_id = incoming.get("id")
+            if not objective_id or objective_id not in by_id or objective_id in kept_ids:
+                continue
+            kept_ids.add(objective_id)
+            objective = by_id[objective_id]
+            _, deletions = _plan_task_sync(list(objective.tasks.all()), incoming["tasks"])
+            for task in deletions:
+                if _program_has_progress(task):
+                    raise ProgramStructureError(
+                        f"Cannot remove the task “{task.title}” because it already has student progress. "
+                        "Keep the task, or archive the program instead."
+                    )
+        for objective in existing_objs:
+            if objective.pk in kept_ids:
+                continue
+            for task in objective.tasks.all():
+                if _program_has_progress(task):
+                    raise ProgramStructureError(
+                        f"Cannot remove the objective “{objective.title}” because its task “{task.title}” already has student progress. "
+                        "Keep it, or archive the program instead."
+                    )
+
+
+def _save_program_structure(program, blocks):
+    incoming_grade_ids = {block["grade_id"] for block in blocks}
+    existing_pgs = list(program.grade_blocks.prefetch_related("objectives__tasks"))
+    by_grade = {pg.grade_id: pg for pg in existing_pgs}
+    for pg in existing_pgs:
+        if pg.grade_id in incoming_grade_ids:
+            continue
+        for objective in pg.objectives.all():
+            for task in list(objective.tasks.all()):
+                task.delete()
+            objective.delete()
+        pg.delete()
+    for block in blocks:
+        pg = by_grade.get(block["grade_id"])
+        if pg is None:
+            pg = ProgramGrade.objects.create(program=program, grade_id=block["grade_id"])
+            existing_objs = []
+        else:
+            existing_objs = list(pg.objectives.prefetch_related("tasks"))
+        by_id = {objective.pk: objective for objective in existing_objs}
+        used_ids = set()
+        for order, incoming in enumerate(block["objectives"], 1):
+            objective_id = incoming.get("id")
+            objective = by_id.get(objective_id) if objective_id and objective_id not in used_ids else None
+            if objective is not None:
+                used_ids.add(objective.pk)
+                if objective.title != incoming["title"] or objective.sort_order != order:
+                    objective.title = incoming["title"]
+                    objective.sort_order = order
+                    objective.save(update_fields=["title", "sort_order"])
+                assigned, deletions = _plan_task_sync(list(objective.tasks.all()), incoming["tasks"])
+                for task in deletions:
+                    task.delete()
+                for task_order, incoming_task in enumerate(incoming["tasks"], 1):
+                    task = assigned.get(task_order - 1)
+                    if task is not None:
+                        if task.title != incoming_task["title"] or task.sort_order != task_order:
+                            task.title = incoming_task["title"]
+                            task.sort_order = task_order
+                            task.save(update_fields=["title", "sort_order"])
+                    else:
+                        Task.objects.create(objective=objective, title=incoming_task["title"], sort_order=task_order)
+            else:
+                objective = Objective.objects.create(
+                    program_grade=pg, title=incoming["title"], sort_order=order,
+                )
+                for task_order, incoming_task in enumerate(incoming["tasks"], 1):
+                    Task.objects.create(objective=objective, title=incoming_task["title"], sort_order=task_order)
+        for objective in existing_objs:
+            if objective.pk in used_ids:
+                continue
+            for task in list(objective.tasks.all()):
+                task.delete()
+            objective.delete()
+
+
+def _create_program_blocks(program, blocks):
+    for block in blocks:
+        pg = ProgramGrade.objects.create(program=program, grade_id=block["grade_id"])
+        for order, incoming in enumerate(block["objectives"], 1):
+            objective = Objective.objects.create(
+                program_grade=pg, title=incoming["title"], sort_order=order,
+            )
+            for task_order, incoming_task in enumerate(incoming["tasks"], 1):
+                Task.objects.create(objective=objective, title=incoming_task["title"], sort_order=task_order)
+
+
+def _program_initial_structure(program):
+    if program is None:
+        return []
+    return [
+        {
+            "grade_id": str(block.grade_id),
+            "objectives": [
+                {
+                    "id": objective.pk,
+                    "title": objective.title,
+                    "tasks": [{"id": task.pk, "title": task.title} for task in objective.tasks.all()],
+                }
+                for objective in block.objectives.all()
+            ],
+        }
+        for block in program.grade_blocks.all()
+    ]
+
+
+def _program_structure_from_request(request):
+    raw = request.POST.get("structure")
+    if not raw:
+        return []
+    try:
+        value = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    return value if isinstance(value, list) else []
+
+
+def _structure_grade_ids(structure):
+    ids = set()
+    for block in structure if isinstance(structure, list) else []:
+        if not isinstance(block, dict):
+            continue
+        try:
+            ids.add(int(str(block.get("grade_id", "")).strip()))
+        except (TypeError, ValueError):
+            continue
+    return sorted(ids)
+
+
+def _program_subjects_for(user, program=None):
+    if program is None:
+        subjects = Subject.objects.filter(active=True)
+    else:
+        subjects = Subject.objects.filter(Q(active=True) | Q(pk=program.subject_id))
+    if role_of(user) == Profile.Role.SMT:
+        subjects = subjects.filter(pk__in=user.portal_profile.subjects.values("pk"))
+    return subjects.order_by("name")
+
+
+def _program_grades_for(user, program=None):
+    if program is None:
+        grades = Grade.objects.filter(active=True)
+    else:
+        grades = Grade.objects.filter(
+            Q(active=True) | Q(program_blocks__program=program)
+        ).distinct()
+    if role_of(user) == Profile.Role.SMT:
+        grades = grades.filter(pk__in=user.portal_profile.grades.values("pk"))
+    return grades.order_by("sort_order", "name")
+
+
+def _program_form(request, program=None, data=None):
+    initial = None
+    if data is None and program is not None:
+        initial = {
+            "name": program.name,
+            "description": program.description,
+            "subject": program.subject_id,
+        }
+    form = ProgramForm(data, initial=initial)
+    form.fields["subject"].queryset = _program_subjects_for(request.user, program)
+    return form
+
+
+def _program_form_context(request, form, program, active, initial_structure):
+    return {
+        "form": form,
+        "program": program,
+        "year": active,
+        "grades": _program_grades_for(request.user, program),
+        "selected_grade_ids": _structure_grade_ids(initial_structure),
+        "initial_structure": initial_structure,
+        "structure_value": json.dumps(initial_structure),
+    }
+
+
+def _program_matches_query(program, query):
+    parts = [program.name, program.description, program.subject.name]
+    for block in program.grade_blocks.all():
+        parts.append(block.grade.name)
+        for objective in block.objectives.all():
+            parts.append(objective.title)
+            for task in objective.tasks.all():
+                parts.append(task.title)
+    haystack = " ".join(str(part) for part in parts if part).lower()
+    return all(term in haystack for term in query.lower().split())
+
+
 @login_required
 @require_http_methods(["GET", "POST"])
 def programs(request):
@@ -1339,48 +1711,126 @@ def programs(request):
     active = current_active_year(request)
     read_only = role == Profile.Role.ADMIN and view_is_past(request)
     can_create = role in (Profile.Role.ADMIN, Profile.Role.SMT) and not read_only
-    form = ProgramForm() if can_create else None
     if request.method == "POST":
         if not can_create:
             raise PermissionDenied("Archived academic years are read-only." if read_only else "You cannot create programs.")
         if request.POST.get("action") == "archive":
             if role != Profile.Role.ADMIN:
                 raise PermissionDenied("Only an administrator can archive a program.")
-            program = get_object_or_404(Program, pk=request.POST.get("program"), status=Program.Status.ACTIVE, year=active)
+            program = get_object_or_404(
+                Program, pk=request.POST.get("program"), status=Program.Status.ACTIVE, year=active,
+            )
             program.status = Program.Status.ARCHIVED
             program.save(update_fields=["status", "updated_at"])
             audit(request.user, "program.archive", "Program", program.pk, f"year={active.name}")
             messages.success(request, "Program archived. Its tasks and progress remain in history.")
             return redirect("programs")
-        form = ProgramForm(request.POST)
-        if form.is_valid():
-            d = form.cleaned_data
-            blocks = []
-            for block in d["structure"]:
-                grade = Grade.objects.filter(pk=block["grade_id"], active=True).first()
-                if not grade:
-                    form.add_error("structure", "A selected grade is missing or inactive."); break
-                if role == Profile.Role.SMT and (not request.user.portal_profile.grades.filter(pk=grade.pk).exists() or not request.user.portal_profile.subjects.filter(pk=d["subject"].pk).exists()):
-                    raise PermissionDenied("Program scope exceeds your assigned grades or subjects.")
-                if not GradeSubject.objects.filter(grade=grade, subject=d["subject"], active=True).exists():
-                    form.add_error("structure", f"{d['subject']} is not enabled for {grade}."); break
-                blocks.append((grade, block))
-            else:
-                with transaction.atomic():
-                    program = Program.objects.create(year=active, name=d["name"], description=d["description"], subject=d["subject"], created_by=request.user)
-                    for grade, block in blocks:
-                        pg = ProgramGrade.objects.create(program=program, grade=grade)
-                        for oi, obj in enumerate(block["objectives"], 1):
-                            objective = Objective.objects.create(program_grade=pg, title=str(obj["title"]).strip()[:160], sort_order=oi)
-                            for ti, title in enumerate((str(x).strip()[:200] for x in obj["tasks"] if str(x).strip()), 1):
-                                Task.objects.create(objective=objective, title=title, sort_order=ti)
-                    audit(request.user, "program.create", "Program", program.pk, f"year={active.name}")
-                messages.success(request, "Program created.")
-                return redirect("programs")
+        return program_add(request)
     year = current_view_year(request) if role == Profile.Role.ADMIN else active
-    rows = programs_for(request.user, year)
-    return render(request, "portal/programs.html", {"programs": rows, "form": form, "can_create": can_create,
-        "grades": Grade.objects.filter(active=True), "subjects": subjects_for(request.user, active)})
+    rows = list(programs_for(request.user, year))
+    query = request.GET.get("q", "").strip()
+    if query:
+        rows = [program for program in rows if _program_matches_query(program, query)]
+    editable_program_ids = set()
+    if can_create:
+        if role == Profile.Role.ADMIN:
+            editable_program_ids = {program.pk for program in rows}
+        else:
+            allowed_grade_ids = set(request.user.portal_profile.grades.values_list("pk", flat=True))
+            for program in rows:
+                grade_ids = {block.grade_id for block in program.grade_blocks.all()}
+                if grade_ids and grade_ids <= allowed_grade_ids:
+                    editable_program_ids.add(program.pk)
+    return render(request, "portal/programs.html", {
+        "programs": rows, "query": query, "can_create": can_create, "role": role,
+        "editable_program_ids": editable_program_ids,
+    })
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def program_add(request):
+    role = role_of(request.user)
+    if role not in (Profile.Role.ADMIN, Profile.Role.SMT):
+        raise PermissionDenied("Administrator or Senior Management access required.")
+    active = current_active_year(request)
+    force_current_view(request)
+    form = _program_form(request, data=request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        blocks = form.cleaned_data["structure"]
+        if role == Profile.Role.SMT:
+            scoped_grade_ids = set(request.user.portal_profile.grades.values_list("pk", flat=True))
+            if any(block["grade_id"] not in scoped_grade_ids for block in blocks):
+                raise PermissionDenied("Program scope exceeds your assigned grades.")
+        allowed_ids = set(_program_grades_for(request.user).values_list("pk", flat=True))
+        if any(block["grade_id"] not in allowed_ids for block in blocks):
+            form.add_error("structure", "A selected grade is missing or unavailable.")
+        else:
+            with transaction.atomic():
+                program = Program.objects.create(
+                    year=active, name=form.cleaned_data["name"].strip(),
+                    description=form.cleaned_data["description"],
+                    subject=form.cleaned_data["subject"], created_by=request.user,
+                )
+                _create_program_blocks(program, blocks)
+                audit(request.user, "program.create", "Program", program.pk, f"year={active.name}")
+            messages.success(request, "Program created.")
+            return redirect("programs")
+    initial_structure = _program_structure_from_request(request) if request.method == "POST" else []
+    return render(request, "portal/program_form.html",
+        _program_form_context(request, form, None, active, initial_structure))
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def program_edit(request, pk):
+    role = role_of(request.user)
+    if role not in (Profile.Role.ADMIN, Profile.Role.SMT):
+        raise PermissionDenied("Administrator or Senior Management access required.")
+    active = current_active_year(request)
+    program = get_object_or_404(
+        Program.objects.select_related("subject").prefetch_related(
+            "grade_blocks__grade", "grade_blocks__objectives__tasks"),
+        pk=pk,
+    )
+    if program.year_id != active.pk:
+        raise PermissionDenied("Archived academic years are read-only.")
+    if role == Profile.Role.SMT:
+        profile = request.user.portal_profile
+        if (not profile.subjects.filter(pk=program.subject_id).exists() or
+                program.grade_blocks.exclude(grade__in=profile.grades.all()).exists()):
+            raise PermissionDenied("This program is outside your scope.")
+    force_current_view(request)
+    form = _program_form(request, program=program, data=request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        blocks = form.cleaned_data["structure"]
+        allowed_ids = set(_program_grades_for(request.user, program).values_list("pk", flat=True))
+        if any(block["grade_id"] not in allowed_ids for block in blocks):
+            form.add_error("structure", "A selected grade is missing or unavailable.")
+        else:
+            try:
+                with transaction.atomic():
+                    program.name = form.cleaned_data["name"].strip()
+                    program.description = form.cleaned_data["description"]
+                    program.subject = form.cleaned_data["subject"]
+                    program.save(update_fields=["name", "description", "subject", "updated_at"])
+                    _validate_program_structure_edit(program, blocks)
+                    _save_program_structure(program, blocks)
+                    audit(request.user, "program.update", "Program", program.pk, f"year={active.name}")
+            except ProgramStructureError as exc:
+                form.add_error("structure", str(exc))
+                program.refresh_from_db()
+            else:
+                messages.success(request, "Program saved.")
+                return redirect("programs")
+    if request.method == "POST":
+        initial_structure = _program_structure_from_request(request)
+        if not initial_structure:
+            initial_structure = _program_initial_structure(program)
+    else:
+        initial_structure = _program_initial_structure(program)
+    return render(request, "portal/program_form.html",
+        _program_form_context(request, form, program, active, initial_structure))
 
 
 @login_required
@@ -1467,7 +1917,10 @@ def password_change(request):
         update_session_auth_hash(request, user)
         messages.success(request, "Password changed.")
         return redirect("dashboard")
-    return render(request, "portal/password_change.html", {"form": form})
+    return render(request, "portal/password_change.html", {
+        "form": form,
+        "show_staff_password_warning": role_of(request.user) != Profile.Role.STUDENT,
+    })
 
 
 @login_required

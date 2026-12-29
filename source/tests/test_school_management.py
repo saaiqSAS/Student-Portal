@@ -176,6 +176,7 @@ class TeacherManagementTests(TestCase):
 
         self.assertEqual(count, 1)
         teacher = User.objects.get(email="teacher@example.com")
+        original_password_hash = teacher.password
         self.assertEqual(teacher.portal_profile.role, Profile.Role.TEACHER)
         self.assertEqual(teacher.portal_profile.id_card_no, "ID-1")
         self.assertTrue(TeachingAssignment.objects.filter(
@@ -191,6 +192,8 @@ class TeacherManagementTests(TestCase):
         import_teachers_csv(update_csv, self.year, actor=None)
         teacher.refresh_from_db()
 
+        self.assertEqual(teacher.password, original_password_hash)
+        self.assertTrue(teacher.check_password("X7!Zp2#qR9$w"))
         self.assertEqual(teacher.portal_profile.id_card_no, "ID-2")
         self.assertFalse(TeachingAssignment.objects.get(
             year=self.year, teacher=teacher, subject=self.math, class_name="5B",
@@ -198,6 +201,19 @@ class TeacherManagementTests(TestCase):
         self.assertTrue(TeachingAssignment.objects.get(
             year=self.year, teacher=teacher, subject=self.science, class_name="5C",
         ).active)
+
+    def test_teacher_csv_defaults_new_account_password_to_id_card_number(self):
+        csv_file = SimpleUploadedFile(
+            "teachers.csv",
+            b"email,full_name,id_card_no,grade,class_name,subjects\n"
+            b"default-csv@example.com,CSV Default,TCSV1,Grade 5,5B,Mathematics\n",
+            content_type="text/csv",
+        )
+        count = import_teachers_csv(csv_file, self.year, actor=None)
+        self.assertEqual(count, 1)
+        teacher = User.objects.get(email="default-csv@example.com")
+        self.assertTrue(teacher.check_password("TCSV1"))
+        self.assertTrue(teacher.portal_profile.must_change_password)
 
     def test_admin_can_create_teacher_from_teacher_tab(self):
         classroom = SchoolClass.objects.create(year=self.year, grade=self.grade, name="5B")
@@ -399,6 +415,51 @@ class TeacherManagementTests(TestCase):
             year=self.year, teacher=teacher, grade=self.grade, subject=self.math,
             class_name="5B", active=True,
         ).exists())
+
+    def test_teacher_add_defaults_blank_password_to_id_card_number_and_warns(self):
+        classroom = SchoolClass.objects.create(year=self.year, grade=self.grade, name="5B")
+        self._admin()
+        page = self.client.get(reverse("teacher_add"))
+        self.assertContains(page, "Staff password security")
+        self.assertContains(page, "student results")
+        self.assertContains(page, "legally linked")
+
+        response = self.client.post(reverse("teacher_add"), {
+            "action": "add_teacher",
+            "full_name": "Default Pass Teacher",
+            "id_card_no": "T-77",
+            "email": "default-pass@example.com",
+            "temporary_password": "",
+            "classes": [classroom.pk],
+            "subjects": [self.math.pk],
+        })
+        self.assertRedirects(response, reverse("teacher_directory"))
+        teacher = User.objects.get(email="default-pass@example.com")
+        self.assertTrue(teacher.check_password("T-77"))
+        self.assertTrue(teacher.portal_profile.must_change_password)
+
+    def test_teacher_add_validates_custom_temporary_password(self):
+        classroom = SchoolClass.objects.create(year=self.year, grade=self.grade, name="5B")
+        self._admin()
+        payload = {
+            "action": "add_teacher",
+            "full_name": "Policy Teacher",
+            "id_card_no": "T-88",
+            "email": "policy-teacher@example.com",
+            "temporary_password": "weakpass1",
+            "classes": [classroom.pk],
+            "subjects": [self.math.pk],
+        }
+        rejected = self.client.post(reverse("teacher_add"), payload)
+        self.assertEqual(rejected.status_code, 200)
+        self.assertContains(rejected, "capital letter")
+        self.assertFalse(User.objects.filter(email="policy-teacher@example.com").exists())
+
+        payload["temporary_password"] = "Abcdef1"
+        accepted = self.client.post(reverse("teacher_add"), payload)
+        self.assertRedirects(accepted, reverse("teacher_directory"))
+        teacher = User.objects.get(email="policy-teacher@example.com")
+        self.assertTrue(teacher.check_password("Abcdef1"))
 
     def test_teacher_add_page_lists_all_classes_and_assigns_multiple_across_grades(self):
         other_grade = Grade.objects.create(name="Grade 7", sort_order=7)

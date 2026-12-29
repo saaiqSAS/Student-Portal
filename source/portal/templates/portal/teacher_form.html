@@ -3,6 +3,7 @@
 {% block subtitle %}Create a teacher or administrative office staff account in academic year {{ year.name }}.{% endblock %}
 {% block content %}
 <div class="detail-actions"><a class="text-link" href="{% url 'teacher_directory' %}">← Back to teacher list</a></div>
+{% include 'portal/_staff_password_warning.html' %}
 <form method="post">
   {% csrf_token %}<input type="hidden" name="action" value="add_teacher">
   <section class="panel">
@@ -12,7 +13,7 @@
       <p>{{ teacher_form.full_name.label_tag }}{{ teacher_form.full_name }}{{ teacher_form.full_name.errors }}</p>
       <p>{{ teacher_form.id_card_no.label_tag }}{{ teacher_form.id_card_no }}{{ teacher_form.id_card_no.errors }}</p>
       <p>{{ teacher_form.email.label_tag }}{{ teacher_form.email }}{{ teacher_form.email.errors }}</p>
-      <p>{{ teacher_form.temporary_password.label_tag }}{{ teacher_form.temporary_password }}{{ teacher_form.temporary_password.errors }}</p>
+      <p>{{ teacher_form.temporary_password.label_tag }}{{ teacher_form.temporary_password }}{% if teacher_form.temporary_password.help_text %}<span class="helptext">{{ teacher_form.temporary_password.help_text }}</span>{% endif %}{{ teacher_form.temporary_password.errors }}</p>
       <div class="wide check-field">
         <span class="check-item">{{ teacher_form.administrative_office_staff }}{{ teacher_form.administrative_office_staff.label_tag }}</span>
         {% if teacher_form.administrative_office_staff.help_text %}<span class="helptext">{{ teacher_form.administrative_office_staff.help_text }}</span>{% endif %}
@@ -52,7 +53,7 @@
     </div>
     <a class="secondary" href="{% url 'teacher_sample_csv' %}">Export sample CSV</a>
   </div>
-  <p class="muted">Headers: <b>email</b>, <b>full_name</b>, <b>id_card_no</b>, <b>grade</b>, <b>class_name</b>, <b>subjects</b>. Separate multiple subjects with <b>|</b> (for example, Mathematics|Science). Subjects must be enabled for the selected grade. Existing accounts are matched by email; new accounts need a temporary password.</p>
+  <p class="muted">Headers: <b>email</b>, <b>full_name</b>, <b>id_card_no</b>, <b>grade</b>, <b>class_name</b>, <b>subjects</b>. Separate multiple subjects with <b>|</b> (for example, Mathematics|Science). Subjects must be enabled for the selected grade. Existing accounts are matched by email; new accounts use the temporary password you enter, or each teacher's ID card number when the temporary password is left blank.</p>
   <form method="post" enctype="multipart/form-data" class="form-grid">
     {% csrf_token %}<input type="hidden" name="action" value="import_teachers">
     {% if import_form.non_field_errors %}<div class="wide message error">{{ import_form.non_field_errors }}</div>{% endif %}

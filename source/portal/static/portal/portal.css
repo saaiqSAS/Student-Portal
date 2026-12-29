@@ -118,6 +118,9 @@ td small, .block { display: block; color: #88868b; font-size: 11px; }
 .program:last-child { border-bottom: 0; }
 .program h3 { margin: 7px 0 2px; }
 .program p { margin: 0; font-size: 12px; }
+.program-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.program-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.program-actions form { margin: 0; }
 .grade-block { margin-top: 14px; padding: 12px 14px; background: #faf9f8; border-radius: 9px; }
 .grade-block h4 { margin: 0 0 6px; color: var(--red); font-size: 13px; }
 .objective { padding: 6px 0; font-size: 12px; }
@@ -154,6 +157,8 @@ td small, .block { display: block; color: #88868b; font-size: 11px; }
 .year-picker select { width: 100%; border: 1px solid #dcd9d8; border-radius: 7px; background: #fff; padding: 7px 8px; color: var(--ink); font: 12px "Segoe UI", Arial, sans-serif; }
 .year-picker select:focus { outline: 2px solid var(--brand-focus); border-color: var(--red); }
 .message.warning { background: #fff7e6; color: #7a5200; border: 1px solid #f3dfb5; }
+.password-warning { margin: 0 0 16px; padding: 12px 14px; font-size: 12px; line-height: 1.55; }
+.default-password-note { margin: 10px 0 14px; padding: 10px 12px; border: 1px solid var(--brand-border); border-radius: 8px; background: var(--brand-soft); color: #55545a; font-size: 12px; line-height: 1.55; }
 .archived-notice { margin: 0 0 16px; }
 .archived-notice a { text-decoration: underline; font-weight: 700; }
 .year-hero { display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap; }
@@ -194,6 +199,22 @@ td small, .block { display: block; color: #88868b; font-size: 11px; }
 .form-grid .check-grid-box label { display: flex; align-items: flex-start; gap: 6px; margin: 0; font-size: 12px; font-weight: 500; color: var(--ink); line-height: 1.35; }
 .form-grid .check-grid-box input[type=checkbox] { width: auto; margin: 2px 0 0; flex: 0 0 auto; }
 #import-teachers { margin-top: 22px; }
+.field-label { display: block; margin-top: 4px; font-size: 12px; color: #55545a; font-weight: 650; }
+.check-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 6px 14px; margin-top: 6px; padding: 10px 12px; border: 1px solid #dcd9d8; border-radius: 7px; background: #fff; max-height: 240px; overflow: auto; }
+.check-grid .check-item { display: flex; align-items: center; gap: 7px; margin: 0; font-size: 12px; font-weight: 500; color: var(--ink); }
+.check-grid .check-item input[type=checkbox] { width: auto; margin: 0; flex: 0 0 auto; }
+.content-stack { display: grid; gap: 12px; margin-top: 12px; }
+.grade-builder { padding: 14px; border: 1px solid var(--line); border-radius: 9px; background: #faf9fa; }
+.grade-builder h3 { margin: 0 0 10px; font-size: 14px; }
+.objective-editor { margin-bottom: 10px; padding: 10px; border: 1px solid #ece9e8; border-radius: 8px; background: #fff; }
+.objective-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.objective-head .field { flex: 1; width: auto; min-width: 0; margin: 0; border: 1px solid #dcd9d8; border-radius: 7px; background: #fff; padding: 8px 10px; color: var(--ink); font: 13px "Segoe UI", Arial, sans-serif; }
+.objective-head .field:focus, .task-lines:focus { outline: 2px solid var(--brand-focus); border-color: var(--red); }
+.task-lines { display: block; width: 100%; min-height: 88px; resize: vertical; margin: 0; border: 1px solid #dcd9d8; border-radius: 7px; background: #fff; padding: 8px 10px; color: var(--ink); font: 13px/1.5 "Segoe UI", Arial, sans-serif; }
+.small-button { padding: 6px 10px; font-size: 11px; }
+.danger { background: #fff; border: 1px solid #e3c5c5; color: #a13c3c; border-radius: 7px; font: 650 11px "Segoe UI", Arial, sans-serif; cursor: pointer; }
+.danger:hover { border-color: #a13c3c; }
+.structure-error { margin-top: 10px; }
 
 @media (max-width: 900px) {
   .layout { grid-template-columns: 190px 1fr; }

@@ -67,8 +67,9 @@
 
 <section class="panel">
   <h2>Portal login</h2>
-  {% if student.email %}
-  <p class="muted">Linked account: <b>{{ student.email }}</b></p>
+  {% if student.user %}
+  <p class="muted">Linked account: <b>{{ student.user.email|default:student.user.username }}</b>{% if not student.user.is_active %} (inactive){% endif %}</p>
+  {% if can_reset_password %}<div class="actions"><a class="secondary button-link" href="{% url 'student_password_reset' student.pk %}">Reset password</a></div>{% endif %}
   {% else %}
   <p class="muted">No portal login is linked to this student record.</p>
   {% endif %}

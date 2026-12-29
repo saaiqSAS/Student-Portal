@@ -1,0 +1,131 @@
+{% extends 'portal/base.html' %}
+{% block heading %}{% if program %}Edit program{% else %}Add program{% endif %}{% endblock %}
+{% block subtitle %}{% if program %}Update {{ program.name }} in academic year {{ year.name }}.{% else %}Create a program in academic year {{ year.name }}.{% endif %}{% endblock %}
+{% block content %}
+<div class="detail-actions"><a class="text-link" href="{% url 'programs' %}">← Back to programs</a></div>
+<form method="post" id="program-form">
+  {% csrf_token %}
+  {% if form.non_field_errors %}<div class="message error">{{ form.non_field_errors }}</div>{% endif %}
+  <section class="panel">
+    <h2>Program details</h2>
+    <div class="form-grid">
+      <p>{{ form.name.label_tag }}{{ form.name }}{{ form.name.errors }}</p>
+      <p>{{ form.subject.label_tag }}{{ form.subject }}{{ form.subject.errors }}</p>
+      <p class="wide">{{ form.description.label_tag }}{{ form.description }}{{ form.description.errors }}</p>
+    </div>
+  </section>
+  <section class="panel">
+    <h2>Grades, objectives, and tasks</h2>
+    <p class="muted">Choose every grade this program covers, then add at least one objective for each grade. Enter one task per line.</p>
+    {% if program %}<p class="muted">Renaming an objective or task keeps existing student progress. Tasks with recorded progress cannot be removed.</p>{% endif %}
+    <label class="field-label">Grades covered</label>
+    <div class="check-grid" id="grade-picker">
+      {% for grade in grades %}<label class="check-item"><input type="checkbox" value="{{ grade.pk }}" data-grade-name="{{ grade.name }}"{% if grade.pk in selected_grade_ids %} checked{% endif %}>{{ grade.name }}</label>{% empty %}<span class="muted">Add grades under Grades &amp; subjects first.</span>{% endfor %}
+    </div>
+    <div id="grade-builders" class="content-stack"></div>
+    <input type="hidden" name="structure" id="program-structure" value="{{ structure_value }}">
+    {% if form.structure.errors %}<div class="message error structure-error" role="alert">{{ form.structure.errors }}</div>{% endif %}
+  </section>
+  <div class="actions">
+    <button class="primary" type="submit">{% if program %}Save changes{% else %}Create program{% endif %}</button>
+    <a class="quiet" href="{% url 'programs' %}">Cancel</a>
+  </div>
+</form>
+{{ initial_structure|json_script:"program-initial" }}
+<script>
+(() => {
+  const form = document.getElementById('program-form');
+  const picker = document.getElementById('grade-picker');
+  const host = document.getElementById('grade-builders');
+  const payload = document.getElementById('program-structure');
+  const initialNode = document.getElementById('program-initial');
+  if (!form || !picker || !host || !payload) return;
+  let initial = [];
+  try { initial = JSON.parse(initialNode ? initialNode.textContent : '[]'); } catch (error) { initial = []; }
+  const state = {};
+  const taskLines = tasks => (Array.isArray(tasks) ? tasks : [])
+    .map(task => (typeof task === 'string' ? task : (task && task.title) || ''))
+    .join('\n');
+  (Array.isArray(initial) ? initial : []).forEach(block => {
+    if (!block || block.grade_id === undefined || block.grade_id === null) return;
+    const id = String(block.grade_id);
+    const objectives = Array.isArray(block.objectives) ? block.objectives : [];
+    state[id] = objectives.map(objective => ({
+      id: objective && objective.id !== undefined && objective.id !== null ? objective.id : null,
+      title: objective && objective.title ? String(objective.title) : '',
+      tasks: taskLines(objective && objective.tasks),
+    }));
+  });
+  const ensure = id => {
+    if (!state[id] || !state[id].length) state[id] = [{ id: null, title: '', tasks: '' }];
+  };
+  function render() {
+    host.replaceChildren();
+    picker.querySelectorAll('input:checked').forEach(box => {
+      const id = box.value;
+      ensure(id);
+      const section = document.createElement('section');
+      section.className = 'grade-builder';
+      const heading = document.createElement('h3');
+      heading.textContent = (box.dataset.gradeName || 'Grade') + ' structure';
+      section.appendChild(heading);
+      state[id].forEach((item, index) => {
+        const editor = document.createElement('div');
+        editor.className = 'objective-editor';
+        const top = document.createElement('div');
+        top.className = 'objective-head';
+        const title = document.createElement('input');
+        title.type = 'text';
+        title.className = 'field';
+        title.placeholder = 'Objective name';
+        title.maxLength = 160;
+        title.value = item.title;
+        title.addEventListener('input', () => { item.title = title.value; });
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'danger small-button';
+        remove.textContent = 'Remove objective';
+        remove.addEventListener('click', () => { state[id].splice(index, 1); render(); });
+        top.append(title, remove);
+        const tasks = document.createElement('textarea');
+        tasks.className = 'text-area task-lines';
+        tasks.placeholder = 'One task per line';
+        tasks.maxLength = 3000;
+        tasks.value = item.tasks;
+        tasks.addEventListener('input', () => { item.tasks = tasks.value; });
+        editor.append(top, tasks);
+        section.appendChild(editor);
+      });
+      const add = document.createElement('button');
+      add.type = 'button';
+      add.className = 'secondary small-button';
+      add.textContent = '+ Add objective';
+      add.addEventListener('click', () => { ensure(id); state[id].push({ id: null, title: '', tasks: '' }); render(); });
+      section.appendChild(add);
+      host.appendChild(section);
+    });
+  }
+  picker.addEventListener('change', render);
+  form.addEventListener('submit', event => {
+    const blocks = [];
+    picker.querySelectorAll('input:checked').forEach(box => {
+      const id = box.value;
+      blocks.push({
+        grade_id: id,
+        objectives: (state[id] || []).map(objective => ({
+          id: objective.id,
+          title: objective.title,
+          tasks: objective.tasks.split(/\r?\n/).map(line => line.trim()).filter(Boolean),
+        })),
+      });
+    });
+    payload.value = JSON.stringify(blocks);
+    if (!blocks.length) {
+      event.preventDefault();
+      alert('Select at least one grade and add its objectives.');
+    }
+  });
+  render();
+})();
+</script>
+{% endblock %}
