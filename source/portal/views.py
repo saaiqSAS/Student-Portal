@@ -448,6 +448,67 @@ def teacher_students(user, year):
     return Student.objects.filter(year=year).filter(q).distinct()
 
 
+def teacher_can_access_class(user, classroom):
+    return TeachingAssignment.objects.filter(
+        teacher=user, active=True, year_id=classroom.year_id, grade_id=classroom.grade_id,
+    ).filter(Q(class_name="") | Q(class_name=classroom.name)).exists()
+
+
+def teacher_class_groups(user, year):
+    """Assigned classes grouped by grade, including subjects and active student counts."""
+    assignments = list(
+        TeachingAssignment.objects.filter(teacher=user, active=True, year=year)
+        .select_related("grade", "subject")
+    )
+    classrooms = list(
+        SchoolClass.objects.filter(year=year).select_related("grade")
+        .order_by("grade__sort_order", "grade__name", "name")
+    )
+    classrooms_by_grade = {}
+    classroom_lookup = {}
+    for classroom in classrooms:
+        classrooms_by_grade.setdefault(classroom.grade_id, []).append(classroom)
+        classroom_lookup[(classroom.grade_id, classroom.name)] = classroom
+
+    groups = {}
+    for assignment in assignments:
+        if assignment.class_name:
+            classroom = classroom_lookup.get((assignment.grade_id, assignment.class_name))
+            targets = [classroom] if classroom is not None else []
+        else:
+            targets = classrooms_by_grade.get(assignment.grade_id, [])
+        for classroom in targets:
+            group = groups.get(classroom.pk)
+            if group is None:
+                group = {
+                    "classroom": classroom, "grade": classroom.grade, "name": classroom.name,
+                    "subjects": [], "student_count": 0,
+                }
+                groups[classroom.pk] = group
+            if all(subject.pk != assignment.subject_id for subject in group["subjects"]):
+                group["subjects"].append(assignment.subject)
+
+    counts = {
+        row["classroom_id"]: row["total"]
+        for row in Student.objects.filter(
+            year=year, status=Student.Status.ACTIVE, classroom_id__in=groups.keys(),
+        ).values("classroom_id").annotate(total=Count("id"))
+    }
+    for classroom_id, group in groups.items():
+        group["student_count"] = counts.get(classroom_id, 0)
+        group["subjects"].sort(key=lambda subject: subject.name.casefold())
+
+    ordered_groups = sorted(groups.values(), key=lambda item: (
+        item["grade"].sort_order, item["grade"].name.casefold(), item["name"].casefold(),
+    ))
+    grade_groups = []
+    for group in ordered_groups:
+        if not grade_groups or grade_groups[-1]["grade"].pk != group["grade"].pk:
+            grade_groups.append({"grade": group["grade"], "classes": []})
+        grade_groups[-1]["classes"].append(group)
+    return grade_groups
+
+
 def student_allowed(user, student):
     role = role_of(user)
     if role == Profile.Role.ADMIN:
@@ -566,6 +627,12 @@ def preview_sidebar_role(request):
 def students(request):
     role = role_of(request.user)
     active = current_active_year(request)
+    if role == Profile.Role.TEACHER:
+        if request.method == "POST":
+            raise PermissionDenied("You cannot import student records.")
+        return render(request, "portal/teacher_classes.html", {
+            "grade_groups": teacher_class_groups(request.user, active), "year": active,
+        })
     year = current_view_year(request) if role == Profile.Role.ADMIN else active
     if role == Profile.Role.ADMIN:
         rows = Student.objects.select_related("user", "grade", "year").filter(year=year)
@@ -573,8 +640,6 @@ def students(request):
         rows = Student.objects.select_related("user", "grade", "year").filter(year=active)
     elif role == Profile.Role.SMT:
         rows = scope_students(request.user, active).select_related("user", "grade", "year").filter(status=Student.Status.ACTIVE)
-    elif role == Profile.Role.TEACHER:
-        rows = teacher_students(request.user, active).select_related("user", "grade", "year").filter(status=Student.Status.ACTIVE)
     else:
         rows = Student.objects.select_related("user", "grade", "year").filter(user=request.user, year=active)
     query = request.GET.get("q", "").strip()
@@ -643,6 +708,7 @@ def student_detail(request, pk):
     )
     return render(request, "portal/student_detail.html", {
         "student": student, "can_edit": can_edit, "can_reset_password": can_reset_password,
+        "is_teacher": role_of(request.user) == Profile.Role.TEACHER,
     })
 
 
@@ -767,6 +833,10 @@ def student_password_reset(request, pk):
 @require_http_methods(["GET", "POST"])
 def teachers(request):
     role = role_of(request.user)
+    if role == Profile.Role.TEACHER:
+        if request.method != "GET":
+            raise PermissionDenied("Teachers cannot manage teaching assignments.")
+        return redirect("students")
     active = current_active_year(request)
     if role in (Profile.Role.ADMIN, Profile.Role.SMT):
         can_assign = role == Profile.Role.SMT or (role == Profile.Role.ADMIN and not view_is_past(request))
@@ -797,9 +867,6 @@ def teachers(request):
         if role == Profile.Role.SMT:
             assignments = assignments.filter(grade__in=request.user.portal_profile.grades.all(), subject__in=request.user.portal_profile.subjects.all())
         return render(request, "portal/teachers.html", {"role": role, "form": form, "assignments": assignments, "can_assign": can_assign})
-    if role == Profile.Role.TEACHER:
-        assignments = TeachingAssignment.objects.filter(teacher=request.user, active=True, year=active).select_related("grade", "subject")
-        return render(request, "portal/teachers.html", {"role": role, "assignments": assignments, "can_assign": False})
     raise PermissionDenied
 
 
@@ -1114,20 +1181,25 @@ def classes(request):
 @require_http_methods(["GET", "POST"])
 def class_detail(request, pk):
     role = role_of(request.user)
-    if role not in (Profile.Role.ADMIN, Profile.Role.STUDENT_AFFAIRS):
-        raise PermissionDenied("Administrator or Student Affairs access required.")
+    if role not in (Profile.Role.ADMIN, Profile.Role.STUDENT_AFFAIRS, Profile.Role.TEACHER):
+        raise PermissionDenied("Administrator, Student Affairs, or Teacher access required.")
     active = current_active_year(request)
     year = current_view_year(request) if role == Profile.Role.ADMIN else active
     classroom = get_object_or_404(
         SchoolClass.objects.select_related("grade", "year"), pk=pk, year=year,
     )
-    can_manage = year.pk == active.pk
-    student_form = ClassStudentForm(year=active, classroom=classroom)
+    is_teacher = role == Profile.Role.TEACHER
+    if is_teacher and not teacher_can_access_class(request.user, classroom):
+        raise PermissionDenied("This class is outside your teaching assignments.")
+    can_manage = role in (Profile.Role.ADMIN, Profile.Role.STUDENT_AFFAIRS) and year.pk == active.pk
+    student_form = ClassStudentForm(year=active, classroom=classroom) if can_manage else None
     teacher_form = (
         ClassTeachingAssignmentForm(classroom=classroom)
         if role == Profile.Role.ADMIN and can_manage else None
     )
     if request.method == "POST":
+        if role not in (Profile.Role.ADMIN, Profile.Role.STUDENT_AFFAIRS):
+            raise PermissionDenied("Administrator or Student Affairs access required to manage classes.")
         if not can_manage:
             raise PermissionDenied("Archived academic years are read-only.")
         action = request.POST.get("action")
@@ -1214,21 +1286,36 @@ def class_detail(request, pk):
         else:
             raise PermissionDenied("Unknown class action.")
 
-    assigned_students = Student.objects.filter(
-        year=year, classroom=classroom,
-    ).select_related("grade", "user").order_by(
+    assigned_students = Student.objects.filter(year=year, classroom=classroom)
+    if is_teacher:
+        assigned_students = assigned_students.filter(status=Student.Status.ACTIVE)
+    assigned_students = assigned_students.select_related("grade", "user").order_by(
         "full_name", "user__last_name", "user__first_name", "id",
     )
-    teacher_assignments = TeachingAssignment.objects.filter(
-        year=year, grade=classroom.grade, class_name=classroom.name, active=True,
-    ).select_related("teacher", "subject").order_by(
-        "teacher__last_name", "teacher__first_name", "subject__name",
-    )
+    teacher_assignments = TeachingAssignment.objects.none()
+    if role == Profile.Role.ADMIN:
+        teacher_assignments = TeachingAssignment.objects.filter(
+            year=year, grade=classroom.grade, class_name=classroom.name, active=True,
+        ).select_related("teacher", "subject").order_by(
+            "teacher__last_name", "teacher__first_name", "subject__name",
+        )
+    assigned_subjects = []
+    if is_teacher:
+        assigned_subjects = list(
+            Subject.objects.filter(
+                teaching_assignments__teacher=request.user,
+                teaching_assignments__active=True,
+                teaching_assignments__year=year,
+                teaching_assignments__grade=classroom.grade,
+                teaching_assignments__class_name__in=("", classroom.name),
+            ).distinct().order_by("name")
+        )
     return render(request, "portal/class_detail.html", {
         "classroom": classroom, "assigned_students": assigned_students,
         "student_form": student_form, "teacher_form": teacher_form,
         "teacher_assignments": teacher_assignments, "can_manage": can_manage,
-        "is_admin": role == Profile.Role.ADMIN, "year": year,
+        "is_admin": role == Profile.Role.ADMIN, "is_teacher": is_teacher,
+        "assigned_subjects": assigned_subjects, "year": year,
     })
 
 

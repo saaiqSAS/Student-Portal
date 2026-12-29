@@ -45,12 +45,12 @@
     {% endif %}
     <nav>
       <a href="{% url 'dashboard' %}">Overview</a>
-      {% if portal_sidebar_role == 'admin' or portal_sidebar_role == 'student_affairs' or portal_sidebar_role == 'smt' or portal_sidebar_role == 'teacher' %}<a href="{% url 'students' %}">{% if portal_sidebar_role == 'teacher' %}My classes{% else %}Students{% endif %}</a>{% endif %}
+      {% if portal_sidebar_role == 'admin' or portal_sidebar_role == 'student_affairs' or portal_sidebar_role == 'smt' or portal_sidebar_role == 'teacher' %}<a href="{% url 'students' %}">{% if portal_sidebar_role == 'teacher' %}My Classes & Students{% else %}Students{% endif %}</a>{% endif %}
       {% if portal_sidebar_role == 'admin' or portal_sidebar_role == 'human_resources' %}<a href="{% url 'teacher_directory' %}">Teacher list</a>{% endif %}
       {% if portal_sidebar_role == 'admin' %}<a href="{% url 'classes' %}">Classes</a><a href="{% url 'staff_roles' %}">Staff role lists</a>{% endif %}
       {% if portal_sidebar_role == 'student_affairs' %}<a href="{% url 'classes' %}">Classes</a>{% endif %}
       {% if portal_sidebar_role == 'human_resources' %}<a href="{% url 'staff_roles' %}#smt-list">Senior Management Team list</a>{% endif %}
-      {% if portal_sidebar_role == 'smt' or portal_sidebar_role == 'teacher' %}<a href="{% url 'teachers' %}">{% if portal_sidebar_role == 'teacher' %}My teaching assignments{% else %}Teacher assignments{% endif %}</a>{% endif %}
+      {% if portal_sidebar_role == 'smt' %}<a href="{% url 'teachers' %}">Teacher assignments</a>{% endif %}
       {% if portal_sidebar_role != 'teacher' and portal_sidebar_role != 'student_affairs' and portal_sidebar_role != 'human_resources' %}<a href="{% url 'programs' %}">Programs</a>{% endif %}
       {% if portal_sidebar_role != 'student_affairs' and portal_sidebar_role != 'human_resources' %}<a href="{% url 'progress' %}">{% if portal_sidebar_role == 'student' %}My progress{% elif portal_sidebar_role == 'admin' %}Progress history{% else %}Student progress{% endif %}</a>{% endif %}
       {% if portal_sidebar_role == 'admin' %}<a href="{% url 'curriculum' %}">Grades &amp; subjects</a><a href="{% url 'access' %}">Access &amp; accounts</a><a href="{% url 'years' %}">Academic years</a><a href="{% url 'export_students' %}">Export student list</a>{% endif %}

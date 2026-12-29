@@ -5,7 +5,7 @@
 <div class="detail-actions">
   {% if can_edit %}<a class="primary" href="{% url 'student_edit' student.pk %}">Edit student</a>{% endif %}
   <a class="secondary button-link" href="{% url 'student_history' student.pk %}">Enrollment history</a>
-  <a class="quiet" href="{% url 'students' %}">Back to student list</a>
+  <a class="quiet" href="{% url 'students' %}">{% if is_teacher %}Back to My Classes & Students{% else %}Back to student list{% endif %}</a>
 </div>
 
 <section class="panel">

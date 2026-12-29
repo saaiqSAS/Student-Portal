@@ -1,5 +1,5 @@
 {% extends 'portal/base.html' %}
-{% block heading %}{% if role == 'teacher' %}My teaching assignments{% else %}Teacher assignments{% endif %}{% endblock %}
+{% block heading %}Teacher assignments{% endblock %}
 {% block subtitle %}Classes and subjects available to each teacher{% if portal_year %} · {{ portal_year.view.name }}{% endif %}.{% endblock %}
 {% block content %}
 {% if role == 'admin' or role == 'smt' %}

@@ -1,5 +1,5 @@
 {% extends 'portal/base.html' %}
-{% block heading %}{% if role == 'student' %}My student record{% elif role == 'teacher' %}My assigned students{% else %}Student records{% endif %}{% endblock %}
+{% block heading %}{% if role == 'student' %}My student record{% else %}Student records{% endif %}{% endblock %}
 {% block subtitle %}{% if portal_year %}Academic year {{ portal_year.view.name }} · {% endif %}Search, view, and manage student records.{% endblock %}
 {% block content %}
 <section class="panel">

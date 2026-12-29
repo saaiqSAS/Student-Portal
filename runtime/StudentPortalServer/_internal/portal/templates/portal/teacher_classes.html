@@ -1,0 +1,22 @@
+{% extends 'portal/base.html' %}
+{% block heading %}My Classes & Students{% endblock %}
+{% block subtitle %}Academic year {{ year.name }} · Open a class to view its students and your assigned subjects.{% endblock %}
+{% block content %}
+{% for group in grade_groups %}
+<section class="panel class-grade-group">
+  <div class="panel-title"><div><h2>{{ group.grade.name }}</h2>{% if group.grade.key_stage %}<p>{{ group.grade.key_stage }}</p>{% endif %}</div><span class="count-pill">{{ group.classes|length }} class{{ group.classes|length|pluralize:"es" }}</span></div>
+  <div class="class-grid">
+    {% for item in group.classes %}
+    <a class="class-card teacher-class-card" href="{% url 'class_detail' item.classroom.pk %}">
+      <span class="class-card-title">{{ item.classroom.name }}</span>
+      <span class="class-card-count">{{ item.student_count }} student{{ item.student_count|pluralize }}</span>
+      {% if item.subjects %}<span class="class-card-subjects">{{ item.subjects|join:" · " }}</span>{% endif %}
+      <span class="class-card-action">View students <span aria-hidden="true">→</span></span>
+    </a>
+    {% endfor %}
+  </div>
+</section>
+{% empty %}
+<section class="panel"><p class="empty">No classes are assigned to you for {{ year.name }} yet. Contact an administrator if you need a class assignment.</p></section>
+{% endfor %}
+{% endblock %}

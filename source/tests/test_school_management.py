@@ -314,6 +314,66 @@ class TeacherManagementTests(TestCase):
         assignment.refresh_from_db()
         self.assertFalse(assignment.active)
 
+    def test_teacher_view_combines_classes_and_assignments_as_grid_with_class_rosters(self):
+        classroom = SchoolClass.objects.create(year=self.year, grade=self.grade, name="5B")
+        other_class = SchoolClass.objects.create(year=self.year, grade=self.grade, name="5C")
+        unassigned_class = SchoolClass.objects.create(year=self.year, grade=self.grade, name="5D")
+        amin = Student.objects.create(
+            year=self.year, classroom=classroom, index="S-1", full_name="Amin Student",
+        )
+        Student.objects.create(
+            year=self.year, classroom=classroom, index="S-2", full_name="Left Student",
+            status=Student.Status.LEFT,
+        )
+        Student.objects.create(
+            year=self.year, classroom=unassigned_class, index="S-3", full_name="Other Student",
+        )
+        teacher = self._staff_user("classes-teacher@example.com", "Class", "Teacher")
+        TeachingAssignment.objects.create(
+            year=self.year, teacher=teacher, grade=self.grade, class_name="5B", subject=self.math,
+        )
+        TeachingAssignment.objects.create(
+            year=self.year, teacher=teacher, grade=self.grade, class_name="5B", subject=self.science,
+        )
+        TeachingAssignment.objects.create(
+            year=self.year, teacher=teacher, grade=self.grade, class_name="5C", subject=self.science,
+        )
+        self.client.force_login(teacher)
+
+        page = self.client.get(reverse("students"))
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "My Classes & Students")
+        self.assertContains(page, 'class="class-card teacher-class-card"')
+        self.assertContains(page, reverse("class_detail", args=[classroom.pk]))
+        self.assertContains(page, reverse("class_detail", args=[other_class.pk]))
+        self.assertNotContains(page, reverse("class_detail", args=[unassigned_class.pk]))
+        self.assertContains(page, "1 student")
+        self.assertContains(page, "Mathematics · Science")
+        self.assertNotContains(page, "My teaching assignments")
+        self.assertRedirects(self.client.get(reverse("teachers")), reverse("students"))
+
+        detail = self.client.get(reverse("class_detail", args=[classroom.pk]))
+        self.assertEqual(detail.status_code, 200)
+        self.assertContains(detail, "Amin Student")
+        self.assertContains(detail, "Your subjects: Mathematics, Science")
+        self.assertNotContains(detail, "Left Student")
+        self.assertNotContains(detail, "Add or move students")
+        self.assertNotContains(detail, "Remove from class")
+        self.assertNotContains(detail, "Add assignment")
+        student_page = self.client.get(reverse("student_detail", args=[amin.pk]))
+        self.assertContains(student_page, "Back to My Classes & Students")
+
+        self.client.raise_request_exception = False
+        self.assertEqual(
+            self.client.get(reverse("class_detail", args=[unassigned_class.pk])).status_code, 403,
+        )
+        self.assertEqual(self.client.post(reverse("class_detail", args=[classroom.pk]), {
+            "action": "remove_student", "student": amin.pk,
+        }).status_code, 403)
+        self.assertEqual(self.client.post(reverse("students"), {
+            "action": "import_students",
+        }).status_code, 403)
+
     def _staff_user(self, email, first_name, last_name, id_card_no="ID-1",
                     role=Profile.Role.TEACHER):
         user = User.objects.create_user(
@@ -677,7 +737,8 @@ class StaffRoleListTests(TestCase):
         self.assertRedirects(response, reverse("dashboard"))
         dashboard = self.client.get(reverse("dashboard"))
         self.assertContains(dashboard, "Previewing Teacher sidebar")
-        self.assertContains(dashboard, "My classes")
+        self.assertContains(dashboard, "My Classes & Students")
+        self.assertNotContains(dashboard, "My teaching assignments")
         self.assertNotContains(dashboard, "Staff role lists")
         self.assertEqual(self.client.get(reverse("classes")).status_code, 200)
 
