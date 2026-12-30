@@ -27,7 +27,7 @@ from .forms import (
     AcademicYearForm, AccountForm, AdminPasswordResetForm, ClassStudentForm,
     ClassTeachingAssignmentForm, CsvImportForm, CsvUploadForm, GradeForm, GradeSubjectsForm,
     InitialAdminForm, PasswordResetForm, ProgramForm, RoleUpdateForm, SchoolClassForm,
-    SmtScopeForm, StaffRoleForm, StudentForm, SubjectForm, TeacherForm, TeachingAssignmentForm,
+    SmtScopeForm, StaffForm, StudentForm, SubjectForm, TeachingAssignmentForm,
 )
 from .models import (
     AcademicYear, AuditEvent, EnrollmentHistory, Grade, GradeSubject, Objective, Program,
@@ -309,7 +309,7 @@ def import_teachers_csv(upload, year, actor, temporary_password=""):
                 raise CsvImportError(f"Row {line}: email is invalid.") from exc
             user = User.objects.filter(Q(username__iexact=email) | Q(email__iexact=email)).first()
             if user and user.portal_profile.role not in Profile.STAFF_ROLES:
-                raise CsvImportError(f"Row {line}: {email} belongs to a non-teacher account.")
+                raise CsvImportError(f"Row {line}: {email} belongs to a non-staff account.")
             new_password = temporary_password or id_card_no
             grade = Grade.objects.filter(name__iexact=grade_name, active=True).first()
             if not grade:
@@ -429,8 +429,8 @@ def student_for(user, year):
 
 def scope_students(user, year):
     profile = user.portal_profile
-    allowed_grades = profile.grades.filter(active=True)
-    allowed_subject_ids = set(profile.subjects.filter(active=True).values_list("id", flat=True))
+    allowed_grades = profile.managed_grades()
+    allowed_subject_ids = set(profile.managed_subjects().values_list("id", flat=True))
     eligible_grades = GradeSubject.objects.filter(
         grade__in=allowed_grades, subject_id__in=allowed_subject_ids, active=True
     ).values_list("grade_id", flat=True)
@@ -538,7 +538,7 @@ def subjects_for(user, year):
     if role == Profile.Role.ADMIN:
         return Subject.objects.filter(active=True)
     if role == Profile.Role.SMT:
-        return user.portal_profile.subjects.filter(active=True)
+        return user.portal_profile.managed_subjects()
     if role == Profile.Role.TEACHER:
         return Subject.objects.filter(
             teaching_assignments__teacher=user, teaching_assignments__active=True,
@@ -554,7 +554,7 @@ def programs_for(user, year):
     if role == Profile.Role.ADMIN:
         return rows
     if role == Profile.Role.SMT:
-        return rows.filter(subject__in=user.portal_profile.subjects.all(), grade_blocks__grade__in=user.portal_profile.grades.all()).distinct()
+        return rows.filter(subject__in=user.portal_profile.managed_subjects(), grade_blocks__grade__in=user.portal_profile.managed_grades()).distinct()
     if role == Profile.Role.TEACHER:
         assignments = TeachingAssignment.objects.filter(teacher=user, active=True, year=year)
         assigned = Q(pk__in=[])
@@ -731,7 +731,7 @@ def student_edit(request, pk):
     form = StudentForm(request.POST or None, instance=student, year=student.year)
     if request.method == "POST" and form.is_valid():
         next_class = form.cleaned_data["classroom"]
-        if role == Profile.Role.SMT and next_class and not request.user.portal_profile.grades.filter(pk=next_class.grade_id).exists():
+        if role == Profile.Role.SMT and next_class and not request.user.portal_profile.managed_grades().filter(pk=next_class.grade_id).exists():
             form.add_error("classroom", "That grade is outside your SMT scope.")
         else:
             with transaction.atomic():
@@ -842,14 +842,14 @@ def teachers(request):
         can_assign = role == Profile.Role.SMT or (role == Profile.Role.ADMIN and not view_is_past(request))
         form = TeachingAssignmentForm(request.POST or None) if can_assign else None
         if form is not None and role == Profile.Role.SMT:
-            form.fields["grade"].queryset = request.user.portal_profile.grades.filter(active=True)
-            form.fields["subject"].queryset = request.user.portal_profile.subjects.filter(active=True)
+            form.fields["grade"].queryset = request.user.portal_profile.managed_grades()
+            form.fields["subject"].queryset = request.user.portal_profile.managed_subjects()
         if request.method == "POST":
             if not can_assign:
                 raise PermissionDenied("Archived academic years are read-only.")
             if form.is_valid():
                 item = form.save(commit=False)
-                if role == Profile.Role.SMT and (not request.user.portal_profile.grades.filter(pk=item.grade_id).exists() or not request.user.portal_profile.subjects.filter(pk=item.subject_id).exists()):
+                if role == Profile.Role.SMT and (not request.user.portal_profile.managed_grades().filter(pk=item.grade_id).exists() or not request.user.portal_profile.managed_subjects().filter(pk=item.subject_id).exists()):
                     raise PermissionDenied("Assignment is outside your scope.")
                 item.assigned_by = request.user
                 item.year = active
@@ -865,7 +865,7 @@ def teachers(request):
         year = current_view_year(request) if role == Profile.Role.ADMIN else active
         assignments = TeachingAssignment.objects.filter(active=True, year=year).select_related("teacher", "grade", "subject")
         if role == Profile.Role.SMT:
-            assignments = assignments.filter(grade__in=request.user.portal_profile.grades.all(), subject__in=request.user.portal_profile.subjects.all())
+            assignments = assignments.filter(grade__in=request.user.portal_profile.managed_grades(), subject__in=request.user.portal_profile.managed_subjects())
         return render(request, "portal/teachers.html", {"role": role, "form": form, "assignments": assignments, "can_assign": can_assign})
     raise PermissionDenied
 
@@ -873,51 +873,111 @@ def teachers(request):
 TEACHER_CSV_HEADERS = ["email", "full_name", "id_card_no", "grade", "class_name", "subjects"]
 
 
-def _teacher_row_matches(profile, assignments, query):
+def _staff_row_matches(profile, assignments, query):
     user = profile.user
     parts = [
         user.get_full_name(), user.username, user.email, profile.id_card_no,
         profile.get_role_display(), profile.get_smt_position_display(),
     ]
-    if profile.administrative_office_staff:
-        parts.append("Administrative Office Staff")
     for assignment in assignments:
         parts.extend((assignment.grade.name, assignment.class_name, assignment.subject.name))
     haystack = " ".join(str(part) for part in parts if part).lower()
     return all(term in haystack for term in query.lower().split())
 
 
-def _save_teacher_form(request, teacher_form, active):
-    data = teacher_form.cleaned_data
-    first, _, last = data["full_name"].strip().partition(" ")
-    office_staff = data["administrative_office_staff"]
-    with transaction.atomic():
-        user = User.objects.create_user(
-            username=data["email"], email=data["email"],
-            first_name=first, last_name=last,
-            password=data.get("temporary_password") or data["id_card_no"].strip(),
-        )
-        profile = user.portal_profile
-        profile.role = Profile.Role.STUDENT_AFFAIRS if office_staff else Profile.Role.TEACHER
-        profile.id_card_no = data["id_card_no"].strip()
-        profile.administrative_office_staff = office_staff
-        profile.must_change_password = True
-        profile.save()
-        for classroom in data["classes"]:
-            for subject in data["subjects"]:
-                TeachingAssignment.objects.create(
-                    year=active, teacher=user, grade=classroom.grade,
-                    class_name=classroom.name, subject=subject,
-                    assigned_by=request.user,
-                )
-        audit(request.user, "teacher.create", "User", user.pk, f"year={active.name}")
-    if office_staff:
-        messages.success(
-            request,
-            f"Administrative Office Staff member {data['full_name']} added to Student Affairs.",
-        )
+def _apply_staff_role(profile, role, smt_position=""):
+    already_smt = profile.role == Profile.Role.SMT
+    profile.role = role
+    profile.smt_position = smt_position if role == Profile.Role.SMT else ""
+    profile.administrative_office_staff = False
+    if role == Profile.Role.SMT:
+        # Keep an existing SMT member's scope (including a deliberately limited one);
+        # give new SMT members all active grades and subjects by default.
+        if not already_smt:
+            profile.grades.set(Grade.objects.filter(active=True))
+            profile.subjects.set(Subject.objects.filter(active=True))
     else:
-        messages.success(request, f"Teacher {data['full_name']} added for {active.name}.")
+        profile.grades.clear()
+        profile.subjects.clear()
+    profile.save()
+
+
+def _sync_teacher_assignments(user, year, role, classes, subjects, actor):
+    if role != Profile.Role.TEACHER:
+        TeachingAssignment.objects.filter(
+            year=year, teacher=user, active=True,
+        ).update(active=False, updated_at=timezone.now())
+        return
+    desired = {
+        (classroom.grade_id, classroom.name, subject.pk)
+        for classroom in classes
+        for subject in subjects
+    }
+    current = list(TeachingAssignment.objects.filter(year=year, teacher=user, active=True))
+    for assignment in current:
+        key = (assignment.grade_id, assignment.class_name, assignment.subject_id)
+        if key not in desired:
+            assignment.active = False
+            assignment.save(update_fields=["active", "updated_at"])
+    for grade_id, class_name, subject_id in desired:
+        TeachingAssignment.objects.update_or_create(
+            year=year, teacher=user, grade_id=grade_id, class_name=class_name,
+            subject_id=subject_id,
+            defaults={"active": True, "assigned_by": actor},
+        )
+
+
+def _save_staff_form(request, staff_form, active, profile=None):
+    data = staff_form.cleaned_data
+    role = data["role"]
+    full_name = data["full_name"].strip()
+    first, _, last = full_name.partition(" ")
+    smt_position = data.get("smt_position", "") if role == Profile.Role.SMT else ""
+    is_new = profile is None
+    with transaction.atomic():
+        if is_new:
+            user = User.objects.create_user(
+                username=data["email"], email=data["email"],
+                first_name=first, last_name=last,
+                password=data.get("temporary_password") or data["id_card_no"].strip(),
+            )
+            profile = user.portal_profile
+            profile.id_card_no = data["id_card_no"].strip()
+            profile.must_change_password = True
+        else:
+            user = profile.user
+            user.username = data["email"]
+            user.email = data["email"]
+            user.first_name = first
+            user.last_name = last
+            user.save(update_fields=["username", "email", "first_name", "last_name"])
+            profile.id_card_no = data["id_card_no"].strip()
+        _apply_staff_role(profile, role, smt_position=smt_position)
+        if role == Profile.Role.SMT and not profile.has_full_smt_scope():
+            profile.grades.set(data.get("smt_grades") or [])
+            profile.subjects.set(data.get("smt_subjects") or [])
+        # A staff member may have different subjects in different classes.
+        # Preserve those assignments when only their personal details change.
+        assignments_unchanged = (
+            not is_new and staff_form.initial.get("role") == role == Profile.Role.TEACHER
+            and set(staff_form.initial.get("classes", [])) == {c.pk for c in data.get("classes", [])}
+            and set(staff_form.initial.get("subjects", [])) == {s.pk for s in data.get("subjects", [])}
+        )
+        if not assignments_unchanged:
+            _sync_teacher_assignments(
+                user, active, role,
+                data.get("classes") or [], data.get("subjects") or [], request.user,
+            )
+        audit(
+            request.user, "staff.create" if is_new else "staff.update", "Profile", profile.pk,
+            f"role={role}; year={active.name}",
+        )
+    role_label = dict(Profile.Role.choices)[role]
+    if is_new:
+        messages.success(request, f"{role_label} {full_name} added to Staffs.")
+    else:
+        messages.success(request, f"Staff record for {full_name} updated.")
+    return profile
 
 
 @login_required
@@ -930,11 +990,12 @@ def teacher_directory(request):
     year = current_view_year(request) if role == Profile.Role.ADMIN else active
     read_only = role == Profile.Role.ADMIN and year.pk != active.pk
     can_manage = role == Profile.Role.HUMAN_RESOURCES or not read_only
+    can_edit = role == Profile.Role.ADMIN and not read_only
     if request.method == "POST":
         if not can_manage:
             raise PermissionDenied("Archived academic years are read-only.")
-        if request.POST.get("action") not in {"add_teacher", "import_teachers"}:
-            raise PermissionDenied("Unknown teacher action.")
+        if request.POST.get("action") not in {"add_teacher", "add_staff", "import_teachers"}:
+            raise PermissionDenied("Unknown staff action.")
         return teacher_add(request)
     query = request.GET.get("q", "").strip()
     profiles = list(
@@ -952,11 +1013,12 @@ def teacher_directory(request):
     rows = []
     for profile in profiles:
         assignments = by_teacher.get(profile.user_id, [])
-        if query and not _teacher_row_matches(profile, assignments, query):
+        if query and not _staff_row_matches(profile, assignments, query):
             continue
         rows.append({"profile": profile, "assignments": assignments})
     return render(request, "portal/teacher_directory.html", {
-        "teacher_rows": rows, "can_manage": can_manage, "year": year, "query": query,
+        "staff_rows": rows, "can_manage": can_manage, "can_edit": can_edit,
+        "year": year, "query": query,
         "can_reset_passwords": role == Profile.Role.ADMIN,
     })
 
@@ -969,14 +1031,20 @@ def teacher_add(request):
         raise PermissionDenied("Administrator or Human Resources access required.")
     year = get_active_year()
     force_current_view(request)
-    teacher_form = TeacherForm(year=year)
+    allowed_roles = (
+        Profile.STAFF_ROLES if role == Profile.Role.ADMIN
+        else (Profile.Role.TEACHER, Profile.Role.SMT, Profile.Role.STUDENT_AFFAIRS)
+    )
+    staff_form = StaffForm(year=year, allowed_roles=allowed_roles)
     import_form = CsvUploadForm()
     if request.method == "POST":
         action = request.POST.get("action") or "add_teacher"
-        if action == "add_teacher":
-            teacher_form = TeacherForm(request.POST, year=year)
-            if teacher_form.is_valid():
-                _save_teacher_form(request, teacher_form, year)
+        if action in {"add_teacher", "add_staff"}:
+            staff_form = StaffForm(
+                request.POST, year=year, allowed_roles=allowed_roles,
+            )
+            if staff_form.is_valid():
+                _save_staff_form(request, staff_form, year)
                 return redirect("teacher_directory")
         elif action == "import_teachers":
             import_form = CsvUploadForm(request.POST, request.FILES)
@@ -992,9 +1060,34 @@ def teacher_add(request):
                     messages.success(request, f"Imported or updated {count} teacher record(s) in {year.name}.")
                     return redirect("teacher_directory")
         else:
-            raise PermissionDenied("Unknown teacher action.")
+            raise PermissionDenied("Unknown staff action.")
     return render(request, "portal/teacher_form.html", {
-        "teacher_form": teacher_form, "import_form": import_form, "year": year,
+        "staff_form": staff_form, "import_form": import_form, "year": year,
+        "has_classes": SchoolClass.objects.filter(year=year).exists(),
+        "editing": False,
+    })
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def teacher_edit(request, pk):
+    if role_of(request.user) != Profile.Role.ADMIN:
+        raise PermissionDenied("Administrator access required.")
+    profile = get_object_or_404(
+        Profile.objects.select_related("user"),
+        pk=pk, role__in=Profile.STAFF_ROLES, user__is_superuser=False,
+    )
+    year = get_active_year()
+    force_current_view(request)
+    staff_form = StaffForm(
+        request.POST if request.method == "POST" else None,
+        year=year, profile=profile,
+    )
+    if request.method == "POST" and staff_form.is_valid():
+        _save_staff_form(request, staff_form, year, profile=profile)
+        return redirect("teacher_directory")
+    return render(request, "portal/teacher_form.html", {
+        "staff_form": staff_form, "year": year, "editing": True, "profile": profile,
         "has_classes": SchoolClass.objects.filter(year=year).exists(),
     })
 
@@ -1028,106 +1121,15 @@ def teacher_password_reset(request, pk):
         default_password=(profile.id_card_no or "").strip(),
         default_label="ID card number",
         back_url=reverse("teacher_directory"),
-        back_label="Back to teacher list",
-        source="teacher page",
+        back_label="Back to Staffs",
+        source="staff page",
     )
 
 
-def _assign_staff_role(actor, profile, role, smt_position=""):
-    with transaction.atomic():
-        profile.role = role
-        profile.smt_position = smt_position if role == Profile.Role.SMT else ""
-        profile.administrative_office_staff = (
-            profile.administrative_office_staff and role == Profile.Role.STUDENT_AFFAIRS
-        )
-        if role == Profile.Role.SMT:
-            if not profile.grades.exists():
-                profile.grades.set(Grade.objects.filter(active=True))
-            if not profile.subjects.exists():
-                profile.subjects.set(Subject.objects.filter(active=True))
-        else:
-            profile.grades.clear()
-            profile.subjects.clear()
-        profile.save(update_fields=["role", "smt_position", "administrative_office_staff"])
-        audit(actor, "staff.role.update", "Profile", profile.pk, role)
-
-
 @login_required
-@require_http_methods(["GET", "POST"])
 def staff_roles(request):
-    role = role_of(request.user)
-    if role not in (Profile.Role.ADMIN, Profile.Role.HUMAN_RESOURCES):
-        raise PermissionDenied("Administrator or Human Resources access required.")
-    force_current_view(request)
-    is_admin = role == Profile.Role.ADMIN
-    smt_form = StaffRoleForm(include_smt_position=True)
-    affairs_form = StaffRoleForm()
-    human_resources_form = StaffRoleForm()
-    if request.method == "POST":
-        action = request.POST.get("action")
-        actions = {
-            "assign_smt": (Profile.Role.SMT, smt_form, True),
-            "assign_student_affairs": (Profile.Role.STUDENT_AFFAIRS, affairs_form, False),
-            "assign_human_resources": (Profile.Role.HUMAN_RESOURCES, human_resources_form, False),
-        }
-        if action in ("remove_smt", "remove_student_affairs", "remove_human_resources"):
-            if not is_admin and action != "remove_smt":
-                raise PermissionDenied("Human Resources can only edit the SMT list.")
-            expected_role = {
-                "remove_smt": Profile.Role.SMT,
-                "remove_student_affairs": Profile.Role.STUDENT_AFFAIRS,
-                "remove_human_resources": Profile.Role.HUMAN_RESOURCES,
-            }[action]
-            profile = get_object_or_404(
-                Profile.objects.select_related("user"),
-                pk=request.POST.get("profile"), role=expected_role, user__is_superuser=False,
-            )
-            _assign_staff_role(request.user, profile, Profile.Role.TEACHER)
-            messages.success(request, f"{profile.user.get_full_name() or profile.user.username} returned to the Teacher list.")
-            return redirect("staff_roles")
-        if action not in actions:
-            raise PermissionDenied("Unknown staff-list action.")
-        assigned_role, form, include_smt_position = actions[action]
-        if not is_admin and action != "assign_smt":
-            raise PermissionDenied("Human Resources can only edit the SMT list.")
-        form = StaffRoleForm(
-            request.POST, include_smt_position=include_smt_position,
-        )
-        if form.is_valid():
-            profile = form.cleaned_data["profile"]
-            _assign_staff_role(
-                request.user, profile, assigned_role,
-                form.cleaned_data.get("smt_position", ""),
-            )
-            messages.success(
-                request,
-                f"{profile.user.get_full_name() or profile.user.username} added to "
-                f"{profile.get_role_display()}.",
-            )
-            return redirect("staff_roles")
-        if action == "assign_smt":
-            smt_form = form
-        elif action == "assign_student_affairs":
-            affairs_form = form
-        else:
-            human_resources_form = form
-
-    base_rows = Profile.objects.select_related("user").filter(
-        user__is_superuser=False,
-    ).order_by("user__last_name", "user__first_name", "user__email")
-    context = {
-        "is_admin": is_admin,
-        "smt_form": smt_form,
-        "smt_rows": base_rows.filter(role=Profile.Role.SMT),
-    }
-    if is_admin:
-        context.update({
-            "affairs_form": affairs_form,
-            "affairs_rows": base_rows.filter(role=Profile.Role.STUDENT_AFFAIRS),
-            "human_resources_form": human_resources_form,
-            "human_resources_rows": base_rows.filter(role=Profile.Role.HUMAN_RESOURCES),
-        })
-    return render(request, "portal/staff_roles.html", context)
+    """Retire the separate role-list page in favor of the unified Staffs list."""
+    return redirect("teacher_directory")
 
 
 @login_required
@@ -1738,7 +1740,7 @@ def _program_subjects_for(user, program=None):
     else:
         subjects = Subject.objects.filter(Q(active=True) | Q(pk=program.subject_id))
     if role_of(user) == Profile.Role.SMT:
-        subjects = subjects.filter(pk__in=user.portal_profile.subjects.values("pk"))
+        subjects = subjects.filter(pk__in=user.portal_profile.managed_subjects().values("pk"))
     return subjects.order_by("name")
 
 
@@ -1750,7 +1752,7 @@ def _program_grades_for(user, program=None):
             Q(active=True) | Q(program_blocks__program=program)
         ).distinct()
     if role_of(user) == Profile.Role.SMT:
-        grades = grades.filter(pk__in=user.portal_profile.grades.values("pk"))
+        grades = grades.filter(pk__in=user.portal_profile.managed_grades().values("pk"))
     return grades.order_by("sort_order", "name")
 
 
@@ -1823,7 +1825,7 @@ def programs(request):
         if role == Profile.Role.ADMIN:
             editable_program_ids = {program.pk for program in rows}
         else:
-            allowed_grade_ids = set(request.user.portal_profile.grades.values_list("pk", flat=True))
+            allowed_grade_ids = set(request.user.portal_profile.managed_grades().values_list("pk", flat=True))
             for program in rows:
                 grade_ids = {block.grade_id for block in program.grade_blocks.all()}
                 if grade_ids and grade_ids <= allowed_grade_ids:
@@ -1846,7 +1848,7 @@ def program_add(request):
     if request.method == "POST" and form.is_valid():
         blocks = form.cleaned_data["structure"]
         if role == Profile.Role.SMT:
-            scoped_grade_ids = set(request.user.portal_profile.grades.values_list("pk", flat=True))
+            scoped_grade_ids = set(request.user.portal_profile.managed_grades().values_list("pk", flat=True))
             if any(block["grade_id"] not in scoped_grade_ids for block in blocks):
                 raise PermissionDenied("Program scope exceeds your assigned grades.")
         allowed_ids = set(_program_grades_for(request.user).values_list("pk", flat=True))
@@ -1884,8 +1886,8 @@ def program_edit(request, pk):
         raise PermissionDenied("Archived academic years are read-only.")
     if role == Profile.Role.SMT:
         profile = request.user.portal_profile
-        if (not profile.subjects.filter(pk=program.subject_id).exists() or
-                program.grade_blocks.exclude(grade__in=profile.grades.all()).exists()):
+        if (not profile.managed_subjects().filter(pk=program.subject_id).exists() or
+                program.grade_blocks.exclude(grade__in=profile.managed_grades()).exists()):
             raise PermissionDenied("This program is outside your scope.")
     force_current_view(request)
     form = _program_form(request, program=program, data=request.POST or None)
@@ -1971,7 +1973,7 @@ def progress(request):
             elif role == Profile.Role.TEACHER:
                 allowed = TeachingAssignment.objects.filter(teacher=request.user, active=True, year=active, grade=selected.grade, subject=program.subject).filter(Q(class_name="") | Q(class_name=selected.class_name)).exists()
             else:
-                allowed = scope_students(request.user, active).filter(pk=selected.pk).exists() and request.user.portal_profile.subjects.filter(pk=program.subject_id).exists()
+                allowed = scope_students(request.user, active).filter(pk=selected.pk).exists() and request.user.portal_profile.managed_subjects().filter(pk=program.subject_id).exists()
             if not allowed or not ProgramGrade.objects.filter(program=program, grade=selected.grade).exists():
                 raise PermissionDenied("This progress task is outside your assignment.")
             status = request.POST.get("status")

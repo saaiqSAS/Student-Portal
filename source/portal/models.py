@@ -101,6 +101,17 @@ class Profile(models.Model):
     subjects = models.ManyToManyField(Subject, blank=True, related_name="smt_profiles")
     must_change_password = models.BooleanField(default=False)
 
+    def has_full_smt_scope(self):
+        return self.role == self.Role.SMT and self.smt_position in (
+            self.SmtPosition.PRINCIPAL, self.SmtPosition.DEPUTY_PRINCIPAL,
+        )
+
+    def managed_grades(self):
+        return Grade.objects.filter(active=True) if self.has_full_smt_scope() else self.grades.filter(active=True)
+
+    def managed_subjects(self):
+        return Subject.objects.filter(active=True) if self.has_full_smt_scope() else self.subjects.filter(active=True)
+
     def __str__(self):
         return f"{self.user.email or self.user.username} ({self.get_role_display()})"
 

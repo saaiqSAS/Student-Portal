@@ -1,3 +1,10 @@
+@font-face {
+  font-family: "MV Waheed";
+  src: url("./MV_Waheed.otf") format("opentype");
+  font-display: swap;
+  unicode-range: U+0780-07BF, U+200C-200F, U+FDF2;
+}
+
 :root {
   --ink: #202126;
   --muted: #71727a;
@@ -39,6 +46,7 @@ a { color: inherit; text-decoration: none; }
 .metrics article { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 19px 20px; box-shadow: 0 3px 12px rgba(30, 20, 20, .025); }
 .metrics b { display: block; color: var(--red); font-size: 27px; line-height: 1.1; }
 .metrics span { display: block; margin-top: 7px; color: var(--muted); font-size: 12px; }
+[hidden] { display: none !important; }
 .panel { background: var(--paper); border: 1px solid var(--line); border-radius: 13px; padding: 21px 22px; margin-bottom: 17px; box-shadow: 0 3px 12px rgba(30, 20, 20, .025); }
 .panel h2 { font-size: 17px; margin: 0 0 13px; }
 .panel h3 { font-size: 14px; margin: 18px 0 8px; }
@@ -174,7 +182,18 @@ td small, .block { display: block; color: #88868b; font-size: 11px; }
 .toolbar-row { flex-wrap: wrap; align-items: flex-start; gap: 12px; }
 .toolbar-row .toolbar { flex: 1; min-width: 240px; margin-bottom: 0; }
 .toolbar-row .muted { white-space: nowrap; font-size: 12px; }
-.dhivehi { font-family: "MV Boli", "Faruma", "Segoe UI", Tahoma, sans-serif; direction: rtl; unicode-bidi: plaintext; }
+.dhivehi, [lang="dv"] { font-family: "MV Waheed", "Faruma", "MV Boli", sans-serif; direction: rtl; unicode-bidi: plaintext; }
+.student-record-form input:not([type="checkbox"]), .student-record-form textarea {
+  font-family: "MV Waheed", "Segoe UI", Arial, sans-serif;
+}
+.content:has(.student-record-form) { width: 100%; max-width: none; }
+.student-record-form .form-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+@media (max-width: 1100px) {
+  .student-record-form .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .student-record-form .form-grid { grid-template-columns: 1fr; }
+}
 .detail-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; margin-bottom: 16px; }
 .record-grid .span-2 { grid-column: span 2; }
 .actions-cell a { white-space: nowrap; }
@@ -261,3 +280,37 @@ td small, .block { display: block; color: #88868b; font-size: 11px; }
   .login-card { padding: 28px 22px; }
   .login-wrap footer { position: static; margin-top: 18px; }
 }
+
+.theme-toggle {
+  display: inline-flex; align-items: center; gap: 7px; cursor: pointer;
+  border: 1px solid var(--brand-border); border-radius: 999px;
+  background: var(--brand-soft); color: var(--red); padding: 7px 11px;
+  font: 650 12px "Segoe UI", Arial, sans-serif; white-space: nowrap;
+}
+.theme-toggle:hover, .theme-toggle:focus-visible { border-color: var(--red); }
+.theme-icon { font-size: 17px; line-height: 1; }
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --ink: #ececf1; --muted: #b4b3bf; --line: #35353f;
+  --paper: #22232b; --wash: #17181e;
+  --red: color-mix(in srgb, var(--school-accent) 62%, white);
+  --red-dark: var(--school-accent);
+  --brand-soft: color-mix(in srgb, var(--school-accent) 19%, #22232b);
+  --brand-border: color-mix(in srgb, var(--school-accent) 43%, #35353f);
+  --brand-focus: color-mix(in srgb, var(--school-accent) 40%, #22232b);
+  --shadow: 0 14px 40px rgba(0,0,0,.3);
+}
+html[data-theme="dark"] :is(.topbar,.sidebar,.metrics article,.panel,.class-card,.count-pill,.login-card,
+  .secondary,.button-link,.checklist,.check-grid,.check-grid-box > div,.objective-editor,.objective-head .field,
+  .task-lines,.structure-help pre,.role-preview-form select,.year-picker select,.inline-input,
+  .stack-form input,.stack-form select,.stack-form textarea,.form-grid input,.form-grid select,.form-grid textarea,
+  .toolbar input,.toolbar select,.progress-form input,.progress-form select,.inline-form input,.inline-form select) {
+  background-color: var(--paper); color: var(--ink); border-color: var(--line);
+}
+html[data-theme="dark"] :is(.welcome,.login-wrap) { background: linear-gradient(120deg,var(--paper),var(--brand-soft)); }
+html[data-theme="dark"] :is(.assignment-form,.record-grid div,.grade-block,.grade-builder,.simple-list li:hover,tbody tr:hover td) { background: #292a33; }
+html[data-theme="dark"] :is(.sidebar nav a,.form-grid label,.stack-form label,.inline-form label,.field-label,
+  .class-card-subjects,.default-password-note,.objective ol,.stack-form ul li) { color: var(--muted); }
+html[data-theme="dark"] :is(.sidebar nav a:hover,.sidebar nav a:focus-visible,.theme-toggle) { color: var(--red); }
+html[data-theme="dark"] :is(.message,.message.error,.message.warning,.status-muted,.status.past) { background: #303039; color: var(--ink); border-color: var(--line); }
+html[data-theme="dark"] :is(.primary,.primary:hover) { background: var(--school-accent); border-color: var(--brand-border); color: #fff; }

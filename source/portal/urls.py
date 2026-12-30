@@ -20,6 +20,7 @@ urlpatterns = [
     path("teachers/add/", views.teacher_add, name="teacher_add"),
     path("teachers/sample.csv", views.teacher_sample_csv, name="teacher_sample_csv"),
     path("teachers/manage/", views.teacher_directory, name="teacher_directory"),
+    path("teachers/<int:pk>/edit/", views.teacher_edit, name="teacher_edit"),
     path("teachers/<int:pk>/reset-password/", views.teacher_password_reset, name="teacher_password_reset"),
     path("staff-roles/", views.staff_roles, name="staff_roles"),
     path("classes/", views.classes, name="classes"),

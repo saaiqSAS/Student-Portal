@@ -332,7 +332,7 @@ internal static class StudentPortalServiceSetup
     {
         string runtimeDir = Path.Combine(appHome, "runtime");
         string serviceExe = Path.Combine(runtimeDir, "StudentPortalService.exe");
-        string serverExe = Path.Combine(runtimeDir, "StudentPortalServer", "StudentPortalServer.exe");
+        string serverExe = Path.Combine(runtimeDir, "packages", "StudentPortalServer", "StudentPortalServer.exe");
         string trayExe = Path.Combine(runtimeDir, "StudentPortalControlPanel.exe");
         if (!File.Exists(serviceExe)) return Finish(resultPath, 1, "Background service executable not found: " + serviceExe);
         if (!File.Exists(serverExe)) return Finish(resultPath, 1, "Portal server executable not found: " + serverExe);

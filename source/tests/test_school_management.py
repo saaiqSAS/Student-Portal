@@ -256,6 +256,7 @@ class TeacherManagementTests(TestCase):
             "id_card_no": "ID-OFFICE",
             "email": "office@example.com",
             "temporary_password": "L#8mQ2!vR6pZ9",
+            "role": Profile.Role.STUDENT_AFFAIRS,
             "administrative_office_staff": "on",
         })
 
@@ -264,7 +265,10 @@ class TeacherManagementTests(TestCase):
         self.assertEqual(office_staff.portal_profile.role, Profile.Role.STUDENT_AFFAIRS)
         self.assertTrue(office_staff.portal_profile.administrative_office_staff)
         self.assertFalse(TeachingAssignment.objects.filter(teacher=office_staff).exists())
-        self.assertContains(self.client.get(reverse("staff_roles")), "Office Staff")
+        staff_page = self.client.get(reverse("teacher_directory"))
+        self.assertContains(staff_page, "Office Staff")
+        self.assertContains(staff_page, "Student Affairs")
+        self.assertContains(staff_page, "Administrative Office Staff")
         office_staff.portal_profile.must_change_password = False
         office_staff.portal_profile.save(update_fields=["must_change_password"])
         self.client.force_login(office_staff)
@@ -405,10 +409,12 @@ class TeacherManagementTests(TestCase):
 
         page = self.client.get(reverse("teacher_directory"))
         self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Staffs")
         self.assertContains(page, 'name="q"')
         self.assertContains(page, reverse("teacher_add"))
-        self.assertContains(page, "Add teacher")
+        self.assertContains(page, "Add staff")
         self.assertContains(page, "Mathematics")
+        self.assertContains(page, reverse("teacher_edit", args=[mariyam.portal_profile.pk]))
         self.assertNotContains(page, 'value="add_teacher"')
 
         by_subject = self.client.get(reverse("teacher_directory"), {"q": "mathematics"})
@@ -428,10 +434,20 @@ class TeacherManagementTests(TestCase):
         self._admin()
         page = self.client.get(reverse("teacher_add"))
         self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Add staff")
+        self.assertContains(page, "Back to Staffs")
         self.assertContains(page, 'name="action" value="add_teacher"')
-        for field in ("full_name", "id_card_no", "email", "temporary_password", "classes", "subjects"):
+        for field in (
+            "full_name", "id_card_no", "email", "role", "smt_position",
+            "temporary_password", "classes", "subjects",
+        ):
             self.assertContains(page, f'name="{field}"')
+        for role in Profile.STAFF_ROLES:
+            self.assertContains(page, f'value="{role}"')
         self.assertContains(page, 'name="administrative_office_staff"')
+        self.assertContains(page, 'data-staff-role="teacher"')
+        self.assertContains(page, 'data-staff-role="smt"')
+        self.assertContains(page, 'data-staff-role="student_affairs"')
         self.assertNotContains(page, 'name="classroom"')
         self.assertNotContains(page, "Grade / class")
         self.assertContains(page, "Grade 5 5B")
@@ -464,6 +480,7 @@ class TeacherManagementTests(TestCase):
             "id_card_no": "ID-NEW",
             "email": "new-teacher@example.com",
             "temporary_password": "L#8mQ2!vR6pZ9",
+            "role": Profile.Role.TEACHER,
             "classes": [classroom.pk],
             "subjects": [self.math.pk],
         })
@@ -632,7 +649,7 @@ class TeacherManagementTests(TestCase):
         self._admin()
         page = self.client.get(reverse("teacher_directory"), {"year": past.pk})
         self.assertEqual(page.status_code, 200)
-        self.assertNotContains(page, "Add teacher")
+        self.assertNotContains(page, "Add staff")
         self.client.raise_request_exception = False
         response = self.client.post(reverse("teacher_directory"), {
             "action": "add_teacher",
@@ -647,12 +664,14 @@ class TeacherManagementTests(TestCase):
 @override_settings(STORAGES={
     "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
 })
-class StaffRoleListTests(TestCase):
+class StaffManagementTests(TestCase):
     def setUp(self):
         self.year = AcademicYear.objects.create(name="Test Staff Roles 2026", is_active=True)
         self.grade = Grade.objects.create(name="Grade 5", sort_order=5)
         self.math = Subject.objects.create(name="Mathematics", code="MATH")
+        self.science = Subject.objects.create(name="Science", code="SCI")
         GradeSubject.objects.create(grade=self.grade, subject=self.math)
+        GradeSubject.objects.create(grade=self.grade, subject=self.science)
         self.teacher = User.objects.create_user(
             username="teacher@example.com", email="teacher@example.com",
             first_name="Teacher", password="safe-test-password",
@@ -663,41 +682,116 @@ class StaffRoleListTests(TestCase):
             username="admin@example.com", email="admin@example.com", password="safe-admin-password",
         )
 
-    def test_administrator_can_manage_all_staff_role_lists(self):
+    def _staff_payload(self, email, full_name, id_card_no, role, **extra):
+        payload = {
+            "action": "add_teacher",
+            "full_name": full_name,
+            "id_card_no": id_card_no,
+            "email": email,
+            "temporary_password": "L#8mQ2!vR6pZ9",
+            "role": role,
+        }
+        payload.update(extra)
+        return payload
+
+    def test_staff_role_list_page_is_retired_and_roles_show_in_staff_list(self):
         self.client.force_login(self.admin)
-        page = self.client.get(reverse("staff_roles"))
+        response = self.client.get(reverse("staff_roles"))
+        self.assertRedirects(response, reverse("teacher_directory"))
+
+        page = self.client.get(reverse("teacher_directory"))
         self.assertEqual(page.status_code, 200)
-        self.assertContains(page, "Senior Management Team list")
-        self.assertContains(page, "Student Affairs list")
-        self.assertContains(page, "Human Resources list")
+        self.assertContains(page, "Staffs")
+        self.assertContains(page, "Add staff")
+        self.assertContains(page, "Teacher")
+        self.assertContains(page, reverse("teacher_add"))
+        self.assertNotContains(page, "Staff role lists")
+        self.assertNotContains(page, "Senior Management Team list")
 
-        response = self.client.post(reverse("staff_roles"), {
-            "action": "assign_smt",
-            "profile": self.teacher.portal_profile.pk,
-            "smt_position": Profile.SmtPosition.PRINCIPAL,
-        })
-        self.assertEqual(response.status_code, 302)
-        self.teacher.portal_profile.refresh_from_db()
-        self.assertEqual(self.teacher.portal_profile.role, Profile.Role.SMT)
-        self.assertEqual(self.teacher.portal_profile.smt_position, Profile.SmtPosition.PRINCIPAL)
-        self.assertIn(self.grade, self.teacher.portal_profile.grades.all())
-
-        self.client.force_login(self.teacher)
+    def test_administrator_can_add_staff_with_all_staff_roles(self):
+        self.client.force_login(self.admin)
+        smt_response = self.client.post(reverse("teacher_add"), self._staff_payload(
+            "new-smt@example.com", "Sara SMT", "ID-SMT", Profile.Role.SMT,
+            smt_position=Profile.SmtPosition.PRINCIPAL,
+            administrative_office_staff="on",
+        ))
+        self.assertRedirects(smt_response, reverse("teacher_directory"))
+        smt = User.objects.get(email="new-smt@example.com")
+        self.assertEqual(smt.portal_profile.role, Profile.Role.SMT)
+        self.assertEqual(smt.portal_profile.smt_position, Profile.SmtPosition.PRINCIPAL)
+        self.assertFalse(smt.portal_profile.administrative_office_staff)
+        self.assertIn(self.grade, smt.portal_profile.grades.all())
+        self.assertIn(self.math, smt.portal_profile.subjects.all())
+        self.assertFalse(TeachingAssignment.objects.filter(teacher=smt).exists())
+        smt.portal_profile.must_change_password = False
+        smt.portal_profile.save(update_fields=["must_change_password"])
+        self.client.force_login(smt)
         self.assertContains(self.client.get(reverse("dashboard")), "Senior Management Team panel")
 
         self.client.force_login(self.admin)
-        response = self.client.post(reverse("staff_roles"), {
-            "action": "assign_student_affairs",
-            "profile": self.teacher.portal_profile.pk,
-        })
-        self.assertEqual(response.status_code, 302)
-        self.teacher.portal_profile.refresh_from_db()
-        self.assertEqual(self.teacher.portal_profile.role, Profile.Role.STUDENT_AFFAIRS)
-        self.assertEqual(self.teacher.portal_profile.smt_position, "")
-        self.client.force_login(self.teacher)
+        affairs_response = self.client.post(reverse("teacher_add"), self._staff_payload(
+            "affairs@example.com", "Amin Affairs", "ID-AFF", Profile.Role.STUDENT_AFFAIRS,
+            administrative_office_staff="on", smt_position=Profile.SmtPosition.PRINCIPAL,
+        ))
+        self.assertRedirects(affairs_response, reverse("teacher_directory"))
+        affairs = User.objects.get(email="affairs@example.com")
+        self.assertEqual(affairs.portal_profile.role, Profile.Role.STUDENT_AFFAIRS)
+        self.assertTrue(affairs.portal_profile.administrative_office_staff)
+        self.assertEqual(affairs.portal_profile.smt_position, "")
+        self.assertFalse(affairs.portal_profile.grades.exists())
+        self.assertFalse(affairs.portal_profile.subjects.exists())
+        self.assertFalse(TeachingAssignment.objects.filter(teacher=affairs).exists())
+        affairs.portal_profile.must_change_password = False
+        affairs.portal_profile.save(update_fields=["must_change_password"])
+        self.client.force_login(affairs)
         self.assertContains(self.client.get(reverse("dashboard")), "Student Affairs panel")
 
-    def test_human_resources_is_limited_to_teacher_and_smt_lists(self):
+        self.client.force_login(self.admin)
+        hr_response = self.client.post(reverse("teacher_add"), self._staff_payload(
+            "new-hr@example.com", "Hassan HR", "ID-HR", Profile.Role.HUMAN_RESOURCES,
+        ))
+        self.assertRedirects(hr_response, reverse("teacher_directory"))
+        hr = User.objects.get(email="new-hr@example.com")
+        self.assertEqual(hr.portal_profile.role, Profile.Role.HUMAN_RESOURCES)
+        self.assertFalse(hr.portal_profile.administrative_office_staff)
+        self.assertFalse(hr.portal_profile.grades.exists())
+        self.assertFalse(TeachingAssignment.objects.filter(teacher=hr).exists())
+
+        page = self.client.get(reverse("teacher_directory"))
+        self.assertContains(page, "Senior Management Team")
+        self.assertContains(page, "Student Affairs")
+        self.assertContains(page, "Administrative Office Staff")
+        self.assertContains(page, "Human Resources")
+
+    def test_smt_role_requires_smt_position(self):
+        self.client.force_login(self.admin)
+        response = self.client.post(reverse("teacher_add"), self._staff_payload(
+            "no-position@example.com", "No Position", "ID-NOPOS", Profile.Role.SMT,
+        ))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Choose an SMT position for a Senior Management Team member.")
+        self.assertFalse(User.objects.filter(email="no-position@example.com").exists())
+
+    def test_teacher_role_ignores_other_role_specific_fields(self):
+        classroom = SchoolClass.objects.create(year=self.year, grade=self.grade, name="5B")
+        self.client.force_login(self.admin)
+        response = self.client.post(reverse("teacher_add"), self._staff_payload(
+            "teacher-extra@example.com", "Extra Fields", "ID-EXTRA", Profile.Role.TEACHER,
+            smt_position=Profile.SmtPosition.PRINCIPAL,
+            administrative_office_staff="on",
+            classes=[classroom.pk], subjects=[self.math.pk],
+        ))
+        self.assertRedirects(response, reverse("teacher_directory"))
+        teacher = User.objects.get(email="teacher-extra@example.com")
+        self.assertEqual(teacher.portal_profile.role, Profile.Role.TEACHER)
+        self.assertEqual(teacher.portal_profile.smt_position, "")
+        self.assertFalse(teacher.portal_profile.administrative_office_staff)
+        self.assertTrue(TeachingAssignment.objects.filter(
+            year=self.year, teacher=teacher, grade=self.grade, class_name="5B",
+            subject=self.math, active=True,
+        ).exists())
+
+    def test_human_resources_can_add_limited_roles_but_cannot_edit(self):
         human_resources = User.objects.create_user(
             username="hr@example.com", email="hr@example.com", password="safe-test-password",
         )
@@ -707,29 +801,254 @@ class StaffRoleListTests(TestCase):
         self.client.raise_request_exception = False
 
         self.assertContains(self.client.get(reverse("dashboard")), "Human Resources panel")
-        self.assertEqual(self.client.get(reverse("teacher_directory")).status_code, 200)
-        smt_page = self.client.get(reverse("staff_roles"))
-        self.assertEqual(smt_page.status_code, 200)
-        self.assertContains(smt_page, "Senior Management Team list")
-        self.assertNotContains(smt_page, "Student Affairs list")
-        self.assertNotContains(smt_page, "Human Resources list")
+        page = self.client.get(reverse("teacher_directory"))
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Staffs")
+        self.assertContains(page, reverse("teacher_add"))
+        self.assertNotContains(page, reverse("teacher_edit", args=[self.teacher.portal_profile.pk]))
+        self.assertNotContains(page, "Reset password")
 
-        response = self.client.post(reverse("staff_roles"), {
-            "action": "assign_smt",
-            "profile": self.teacher.portal_profile.pk,
-            "smt_position": Profile.SmtPosition.LEADING_TEACHER,
-        })
-        self.assertEqual(response.status_code, 302)
-        self.teacher.portal_profile.refresh_from_db()
-        self.assertEqual(self.teacher.portal_profile.role, Profile.Role.SMT)
-        self.assertEqual(self.teacher.portal_profile.smt_position, Profile.SmtPosition.LEADING_TEACHER)
+        add_page = self.client.get(reverse("teacher_add"))
+        self.assertEqual(add_page.status_code, 200)
+        self.assertContains(add_page, f'value="{Profile.Role.TEACHER}"')
+        self.assertContains(add_page, f'value="{Profile.Role.SMT}"')
+        self.assertContains(add_page, f'value="{Profile.Role.STUDENT_AFFAIRS}"')
+        self.assertNotContains(add_page, f'value="{Profile.Role.HUMAN_RESOURCES}"')
 
+        forbidden = self.client.post(reverse("teacher_add"), self._staff_payload(
+            "hr-created@example.com", "HR Created", "ID-HR-C", Profile.Role.HUMAN_RESOURCES,
+        ))
+        self.assertEqual(forbidden.status_code, 200)
+        self.assertFalse(User.objects.filter(email="hr-created@example.com").exists())
+
+        response = self.client.post(reverse("teacher_add"), self._staff_payload(
+            "hr-smt@example.com", "HR SMT", "ID-HR-SMT", Profile.Role.SMT,
+            smt_position=Profile.SmtPosition.LEADING_TEACHER,
+            smt_grades=[self.grade.pk], smt_subjects=[self.math.pk],
+        ))
+        self.assertRedirects(response, reverse("teacher_directory"))
+        created = User.objects.get(email="hr-smt@example.com")
+        self.assertEqual(created.portal_profile.role, Profile.Role.SMT)
+        self.assertEqual(created.portal_profile.smt_position, Profile.SmtPosition.LEADING_TEACHER)
+
+        edit_url = reverse("teacher_edit", args=[created.portal_profile.pk])
+        self.assertEqual(self.client.get(edit_url).status_code, 403)
+        self.assertEqual(self.client.post(edit_url, {
+            "full_name": "Changed Name",
+            "id_card_no": "ID-HR-SMT",
+            "email": "hr-smt@example.com",
+            "role": Profile.Role.TEACHER,
+        }).status_code, 403)
+        created.refresh_from_db()
+        self.assertEqual(created.get_full_name(), "HR SMT")
+
+        self.assertRedirects(self.client.get(reverse("staff_roles")), reverse("teacher_directory"))
         for name in (
             "students", "classes", "teachers", "programs", "progress", "access",
             "years", "preview_sidebar_role",
         ):
             with self.subTest(view=name):
                 self.assertEqual(self.client.get(reverse(name)).status_code, 403)
+
+    def test_administrator_can_edit_staff_record_and_switch_roles(self):
+        classroom = SchoolClass.objects.create(year=self.year, grade=self.grade, name="5B")
+        assignment = TeachingAssignment.objects.create(
+            year=self.year, teacher=self.teacher, grade=self.grade,
+            class_name="5B", subject=self.math,
+        )
+        old_year = AcademicYear.objects.create(name="Test Staff Roles 2025")
+        old_assignment = TeachingAssignment.objects.create(
+            year=old_year, teacher=self.teacher, grade=self.grade,
+            class_name="5B", subject=self.math,
+        )
+        self.client.force_login(self.admin)
+        edit_url = reverse("teacher_edit", args=[self.teacher.portal_profile.pk])
+        self.assertContains(self.client.get(reverse("teacher_directory")), edit_url)
+
+        page = self.client.get(edit_url)
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Edit staff")
+        self.assertContains(page, "Back to Staffs")
+        self.assertNotContains(page, 'name="temporary_password"')
+        self.assertNotContains(page, "Import teachers from CSV")
+        form = page.context["staff_form"]
+        self.assertEqual(form.initial["role"], Profile.Role.TEACHER)
+        self.assertEqual(form.initial["classes"], [classroom.pk])
+        self.assertEqual(form.initial["subjects"], [self.math.pk])
+        self.assertEqual(form.initial["full_name"], "Teacher")
+        self.assertEqual(form.initial["email"], "teacher@example.com")
+
+        response = self.client.post(edit_url, {
+            "full_name": "Renamed Teacher",
+            "id_card_no": "ID-EDIT",
+            "email": "renamed-teacher@example.com",
+            "role": Profile.Role.SMT,
+            "smt_position": Profile.SmtPosition.DEPUTY_PRINCIPAL,
+            "classes": [classroom.pk],
+            "subjects": [self.math.pk],
+        })
+        self.assertRedirects(response, reverse("teacher_directory"))
+        self.teacher.refresh_from_db()
+        self.teacher.portal_profile.refresh_from_db()
+        self.assertEqual(self.teacher.username, "renamed-teacher@example.com")
+        self.assertEqual(self.teacher.email, "renamed-teacher@example.com")
+        self.assertEqual(self.teacher.get_full_name(), "Renamed Teacher")
+        self.assertEqual(self.teacher.portal_profile.id_card_no, "ID-EDIT")
+        self.assertEqual(self.teacher.portal_profile.role, Profile.Role.SMT)
+        self.assertEqual(self.teacher.portal_profile.smt_position, Profile.SmtPosition.DEPUTY_PRINCIPAL)
+        self.assertIn(self.grade, self.teacher.portal_profile.grades.all())
+        self.assertIn(self.math, self.teacher.portal_profile.subjects.all())
+        self.assertTrue(self.teacher.check_password("safe-test-password"))
+        assignment.refresh_from_db()
+        old_assignment.refresh_from_db()
+        self.assertFalse(assignment.active)
+        self.assertTrue(old_assignment.active)
+
+        classroom_c = SchoolClass.objects.create(year=self.year, grade=self.grade, name="5C")
+        response = self.client.post(edit_url, {
+            "full_name": "Renamed Teacher",
+            "id_card_no": "ID-EDIT-2",
+            "email": "renamed-teacher@example.com",
+            "role": Profile.Role.TEACHER,
+            "classes": [classroom.pk, classroom_c.pk],
+            "subjects": [self.math.pk, self.science.pk],
+        })
+        self.assertRedirects(response, reverse("teacher_directory"))
+        self.teacher.portal_profile.refresh_from_db()
+        self.assertEqual(self.teacher.portal_profile.role, Profile.Role.TEACHER)
+        self.assertEqual(self.teacher.portal_profile.smt_position, "")
+        self.assertFalse(self.teacher.portal_profile.grades.exists())
+        self.assertFalse(self.teacher.portal_profile.subjects.exists())
+        self.assertTrue(self.teacher.check_password("safe-test-password"))
+        self.assertEqual(
+            set(TeachingAssignment.objects.filter(
+                year=self.year, teacher=self.teacher, active=True,
+            ).values_list("grade_id", "class_name", "subject_id")),
+            {
+                (self.grade.pk, "5B", self.math.pk),
+                (self.grade.pk, "5B", self.science.pk),
+                (self.grade.pk, "5C", self.math.pk),
+                (self.grade.pk, "5C", self.science.pk),
+            },
+        )
+        old_assignment.refresh_from_db()
+        self.assertTrue(old_assignment.active)
+
+        response = self.client.post(edit_url, {
+            "full_name": "Renamed Teacher",
+            "id_card_no": "ID-EDIT-3",
+            "email": "renamed-teacher@example.com",
+            "role": Profile.Role.STUDENT_AFFAIRS,
+            "administrative_office_staff": "on",
+        })
+        self.assertRedirects(response, reverse("teacher_directory"))
+        self.teacher.portal_profile.refresh_from_db()
+        self.assertEqual(self.teacher.portal_profile.role, Profile.Role.STUDENT_AFFAIRS)
+        self.assertTrue(self.teacher.portal_profile.administrative_office_staff)
+        self.assertEqual(self.teacher.portal_profile.smt_position, "")
+        self.assertFalse(TeachingAssignment.objects.filter(
+            year=self.year, teacher=self.teacher, active=True,
+        ).exists())
+        old_assignment.refresh_from_db()
+        self.assertTrue(old_assignment.active)
+        self.assertTrue(self.teacher.check_password("safe-test-password"))
+
+    def test_staff_edit_validates_role_fields_and_duplicate_email(self):
+        classroom = SchoolClass.objects.create(year=self.year, grade=self.grade, name="5B")
+        other = User.objects.create_user(
+            username="other@example.com", email="other@example.com",
+            first_name="Other", last_name="Staff", password="safe-test-password",
+        )
+        other.portal_profile.role = Profile.Role.TEACHER
+        other.portal_profile.id_card_no = "ID-OTHER"
+        other.portal_profile.save()
+        self.client.force_login(self.admin)
+        edit_url = reverse("teacher_edit", args=[self.teacher.portal_profile.pk])
+        base = {
+            "full_name": "Teacher",
+            "id_card_no": "ID-1",
+            "email": "teacher@example.com",
+            "role": Profile.Role.TEACHER,
+            "classes": [classroom.pk],
+            "subjects": [self.math.pk],
+        }
+
+        duplicate = self.client.post(edit_url, {**base, "email": "other@example.com"})
+        self.assertEqual(duplicate.status_code, 200)
+        self.assertContains(duplicate, "An account with this email already exists.")
+
+        no_classes = self.client.post(edit_url, {**base, "classes": []})
+        self.assertEqual(no_classes.status_code, 200)
+        self.assertContains(no_classes, "Choose at least one class for a teacher.")
+
+        no_position = self.client.post(edit_url, {**base, "role": Profile.Role.SMT})
+        self.assertEqual(no_position.status_code, 200)
+        self.assertContains(
+            no_position, "Choose an SMT position for a Senior Management Team member.",
+        )
+
+        self.teacher.refresh_from_db()
+        self.teacher.portal_profile.refresh_from_db()
+        self.assertEqual(self.teacher.email, "teacher@example.com")
+        self.assertEqual(self.teacher.portal_profile.role, Profile.Role.TEACHER)
+        self.assertFalse(TeachingAssignment.objects.filter(teacher=self.teacher).exists())
+
+    def test_only_administrators_can_edit_staff_records(self):
+        student = User.objects.create_user(
+            username="student@example.com", email="student@example.com",
+            password="safe-test-password",
+        )
+        student.portal_profile.role = Profile.Role.STUDENT
+        student.portal_profile.save()
+        smt = User.objects.create_user(
+            username="smt@example.com", email="smt@example.com", password="safe-test-password",
+        )
+        smt.portal_profile.role = Profile.Role.SMT
+        smt.portal_profile.save()
+        affairs = User.objects.create_user(
+            username="affairs-edit@example.com", email="affairs-edit@example.com",
+            password="safe-test-password",
+        )
+        affairs.portal_profile.role = Profile.Role.STUDENT_AFFAIRS
+        affairs.portal_profile.save()
+        hr = User.objects.create_user(
+            username="hr-edit@example.com", email="hr-edit@example.com",
+            password="safe-test-password",
+        )
+        hr.portal_profile.role = Profile.Role.HUMAN_RESOURCES
+        hr.portal_profile.save()
+        edit_url = reverse("teacher_edit", args=[self.teacher.portal_profile.pk])
+        self.client.raise_request_exception = False
+        for actor in (student, smt, affairs, hr, self.teacher):
+            with self.subTest(actor=actor.username):
+                self.client.force_login(actor)
+                self.assertEqual(self.client.get(edit_url).status_code, 403)
+                self.assertEqual(self.client.post(edit_url, {
+                    "full_name": "Forbidden Edit",
+                    "id_card_no": "ID-X",
+                    "email": "forbidden@example.com",
+                    "role": Profile.Role.HUMAN_RESOURCES,
+                }).status_code, 403)
+        self.teacher.refresh_from_db()
+        self.assertEqual(self.teacher.get_full_name(), "Teacher")
+
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.get(reverse(
+            "teacher_edit", args=[student.portal_profile.pk],
+        )).status_code, 404)
+        self.assertEqual(self.client.get(reverse(
+            "teacher_edit", args=[self.admin.portal_profile.pk],
+        )).status_code, 404)
+
+    def test_archived_staff_list_hides_add_and_edit_actions(self):
+        past = AcademicYear.objects.create(name="Test Staff Roles 2025")
+        self.client.force_login(self.admin)
+        page = self.client.get(reverse("teacher_directory"), {"year": past.pk})
+        self.assertEqual(page.status_code, 200)
+        self.assertNotContains(page, "Add staff")
+        self.assertNotContains(
+            page, reverse("teacher_edit", args=[self.teacher.portal_profile.pk]),
+        )
 
     def test_administrator_sidebar_preview_does_not_change_access_role(self):
         self.client.force_login(self.admin)
@@ -740,11 +1059,14 @@ class StaffRoleListTests(TestCase):
         self.assertContains(dashboard, "My Classes & Students")
         self.assertNotContains(dashboard, "My teaching assignments")
         self.assertNotContains(dashboard, "Staff role lists")
+        self.assertNotContains(dashboard, "Staffs")
         self.assertEqual(self.client.get(reverse("classes")).status_code, 200)
 
         response = self.client.post(reverse("preview_sidebar_role"), {"role": ""})
         self.assertRedirects(response, reverse("dashboard"))
-        self.assertContains(self.client.get(reverse("dashboard")), "Staff role lists")
+        admin_dashboard = self.client.get(reverse("dashboard"))
+        self.assertContains(admin_dashboard, "Staffs")
+        self.assertNotContains(admin_dashboard, "Staff role lists")
 
 
 @override_settings(STORAGES={

@@ -2,7 +2,7 @@
 {% block heading %}{% if is_add %}Add student{% else %}Edit student record{% endif %}{% endblock %}
 {% block subtitle %}{% if is_add %}Create a student record in academic year {{ year.name }}. The student name is required; other fields can be completed later.{% else %}{{ student.display_name }} · {{ year.name }}{% endif %}{% endblock %}
 {% block content %}
-<form method="post">
+<form method="post" class="student-record-form">
 {% csrf_token %}
 {% if form.non_field_errors %}<div class="message error">{{ form.non_field_errors }}</div>{% endif %}
 

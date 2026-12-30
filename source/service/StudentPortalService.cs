@@ -117,7 +117,7 @@ namespace SaaiqSAS.PortalService
             this.appHome = Path.GetFullPath(appHome);
             this.runtimeDir = Path.Combine(this.appHome, "runtime");
             this.dataDir = Path.Combine(this.appHome, "data");
-            this.serverExe = Path.Combine(this.runtimeDir, "StudentPortalServer", "StudentPortalServer.exe");
+            this.serverExe = Path.Combine(this.runtimeDir, "packages", "StudentPortalServer", "StudentPortalServer.exe");
             this.settingsPath = Path.Combine(this.dataDir, "portal_settings.json");
             this.statePath = Path.Combine(this.dataDir, "service_state.json");
             this.logPath = Path.Combine(this.dataDir, "server.log");

@@ -1,59 +1,80 @@
 {% extends 'portal/base.html' %}
-{% block heading %}Add teacher{% endblock %}
-{% block subtitle %}Create a teacher or administrative office staff account in academic year {{ year.name }}.{% endblock %}
+{% block heading %}{% if editing %}Edit staff{% else %}Add staff{% endif %}{% endblock %}
+{% block subtitle %}{% if editing %}Update this staff member's details, portal role, and active-year teaching assignments.{% else %}Create a staff account and choose its portal role for academic year {{ year.name }}.{% endif %}{% endblock %}
 {% block content %}
-<div class="detail-actions"><a class="text-link" href="{% url 'teacher_directory' %}">← Back to teacher list</a></div>
+<div class="detail-actions"><a class="text-link" href="{% url 'teacher_directory' %}">← Back to Staffs</a></div>
 {% include 'portal/_staff_password_warning.html' %}
 <form method="post">
-  {% csrf_token %}<input type="hidden" name="action" value="add_teacher">
+  {% csrf_token %}{% if not editing %}<input type="hidden" name="action" value="add_teacher">{% endif %}
   <section class="panel">
-    <h2>Teacher details</h2>
-    {% if teacher_form.non_field_errors %}<div class="message error">{{ teacher_form.non_field_errors }}</div>{% endif %}
+    <h2>Staff details</h2>
+    {% if staff_form.non_field_errors %}<div class="message error">{{ staff_form.non_field_errors }}</div>{% endif %}
     <div class="form-grid">
-      <p>{{ teacher_form.full_name.label_tag }}{{ teacher_form.full_name }}{{ teacher_form.full_name.errors }}</p>
-      <p>{{ teacher_form.id_card_no.label_tag }}{{ teacher_form.id_card_no }}{{ teacher_form.id_card_no.errors }}</p>
-      <p>{{ teacher_form.email.label_tag }}{{ teacher_form.email }}{{ teacher_form.email.errors }}</p>
-      <p>{{ teacher_form.temporary_password.label_tag }}{{ teacher_form.temporary_password }}{% if teacher_form.temporary_password.help_text %}<span class="helptext">{{ teacher_form.temporary_password.help_text }}</span>{% endif %}{{ teacher_form.temporary_password.errors }}</p>
-      <div class="wide check-field">
-        <span class="check-item">{{ teacher_form.administrative_office_staff }}{{ teacher_form.administrative_office_staff.label_tag }}</span>
-        {% if teacher_form.administrative_office_staff.help_text %}<span class="helptext">{{ teacher_form.administrative_office_staff.help_text }}</span>{% endif %}
-        {{ teacher_form.administrative_office_staff.errors }}
+      <p>{{ staff_form.full_name.label_tag }}{{ staff_form.full_name }}{{ staff_form.full_name.errors }}</p>
+      <p>{{ staff_form.id_card_no.label_tag }}{{ staff_form.id_card_no }}{{ staff_form.id_card_no.errors }}</p>
+      <p>{{ staff_form.email.label_tag }}{{ staff_form.email }}{{ staff_form.email.errors }}</p>
+      <p>
+        {{ staff_form.role.label_tag }}{{ staff_form.role }}
+        {% if staff_form.role.help_text %}<span class="helptext">{{ staff_form.role.help_text }}</span>{% endif %}
+        {{ staff_form.role.errors }}
+      </p>
+      {% if not editing %}
+      <p class="wide">
+        {{ staff_form.temporary_password.label_tag }}{{ staff_form.temporary_password }}
+        {% if staff_form.temporary_password.help_text %}<span class="helptext">{{ staff_form.temporary_password.help_text }}</span>{% endif %}
+        {{ staff_form.temporary_password.errors }}
+      </p>
+      {% endif %}
+      <div class="wide" data-staff-role="smt"{% if staff_form.role.value != 'smt' %} hidden{% endif %}>
+        <p>{{ staff_form.smt_position.label_tag }}{{ staff_form.smt_position }}{{ staff_form.smt_position.errors }}</p>
+        {% if staff_form.smt_position.help_text %}<span class="helptext">{{ staff_form.smt_position.help_text }}</span>{% endif %}
       </div>
     </div>
   </section>
-  <section class="panel" id="teaching-fields">
+  <section class="panel" data-smt-scope hidden>
+    <h2>Management scope</h2>
+    <div class="form-grid">
+      <div class="wide checklist-field">{{ staff_form.smt_grades.label_tag }}<div class="check-grid-box">{{ staff_form.smt_grades }}</div>{{ staff_form.smt_grades.errors }}</div>
+      <div class="wide checklist-field">{{ staff_form.smt_subjects.label_tag }}<div class="check-grid-box">{{ staff_form.smt_subjects }}</div>{{ staff_form.smt_subjects.errors }}</div>
+    </div>
+  </section>
+  <p class="muted" data-full-scope hidden>Principal and Deputy Principal have access to all active grades, classes and subjects.</p>
+  <section class="panel" id="teaching-fields" data-staff-role="teacher"{% if staff_form.role.value and staff_form.role.value != 'teacher' %} hidden{% endif %}>
     <h2>Teaching assignment for {{ year.name }}</h2>
-    {% if not has_classes %}<p class="muted">No classes exist yet. Add classes under <a class="text-link" href="{% url 'classes' %}">Classes</a> before assigning a teacher, or check Administrative Office Staff.</p>{% endif %}
+    {% if not has_classes %}<p class="muted">No classes exist yet. Add classes under <a class="text-link" href="{% url 'classes' %}">Classes</a> before assigning a teacher, or choose a non-teaching staff role.</p>{% endif %}
     <div class="form-grid">
       <div class="wide checklist-field">
-        {{ teacher_form.classes.label_tag }}
-        <div class="check-grid-box">{{ teacher_form.classes }}</div>
-        {% if teacher_form.classes.help_text %}<span class="helptext">{{ teacher_form.classes.help_text }}</span>{% endif %}
-        {{ teacher_form.classes.errors }}
+        {{ staff_form.classes.label_tag }}
+        <div class="check-grid-box">{{ staff_form.classes }}</div>
+        {% if staff_form.classes.help_text %}<span class="helptext">{{ staff_form.classes.help_text }}</span>{% endif %}
+        {{ staff_form.classes.errors }}
       </div>
       <div class="wide checklist-field">
-        {{ teacher_form.subjects.label_tag }}
-        <div class="check-grid-box">{{ teacher_form.subjects }}</div>
-        {% if teacher_form.subjects.help_text %}<span class="helptext">{{ teacher_form.subjects.help_text }}</span>{% endif %}
-        {{ teacher_form.subjects.errors }}
+        {{ staff_form.subjects.label_tag }}
+        <div class="check-grid-box">{{ staff_form.subjects }}</div>
+        {% if staff_form.subjects.help_text %}<span class="helptext">{{ staff_form.subjects.help_text }}</span>{% endif %}
+        {{ staff_form.subjects.errors }}
       </div>
     </div>
   </section>
   <div class="actions">
-    <button class="primary" type="submit">Add staff member</button>
+    <button class="primary" type="submit">{% if editing %}Save changes{% else %}Add staff{% endif %}</button>
     <a class="quiet" href="{% url 'teacher_directory' %}">Cancel</a>
   </div>
 </form>
-<p class="small muted">The teacher or office staff member must change the temporary password after their first sign-in.</p>
+{% if editing %}
+<p class="small muted">Passwords are managed separately. Use <b>Reset password</b> from Staffs to set a new temporary password for this staff member.</p>
+{% else %}
+<p class="small muted">The new staff member must change the temporary password after their first sign-in.</p>
 <section class="panel" id="import-teachers">
   <div class="panel-title">
     <div>
       <h2>Import teachers from CSV</h2>
-      <p class="muted">Add or update staff accounts and their teaching assignments for {{ year.name }}.</p>
+      <p class="muted">Add or update teacher accounts and their teaching assignments for {{ year.name }}.</p>
     </div>
     <a class="secondary" href="{% url 'teacher_sample_csv' %}">Export sample CSV</a>
   </div>
-  <p class="muted">Headers: <b>email</b>, <b>full_name</b>, <b>id_card_no</b>, <b>grade</b>, <b>class_name</b>, <b>subjects</b>. Separate multiple subjects with <b>|</b> (for example, Mathematics|Science). Subjects must be enabled for the selected grade. Existing accounts are matched by email; new accounts use the temporary password you enter, or each teacher's ID card number when the temporary password is left blank.</p>
+  <p class="muted">Headers: <b>email</b>, <b>full_name</b>, <b>id_card_no</b>, <b>grade</b>, <b>class_name</b>, <b>subjects</b>. Separate multiple subjects with <b>|</b> (for example, Mathematics|Science). Subjects must be enabled for the selected grade. Existing accounts are matched by email; their portal roles are preserved. New accounts use the temporary password you enter, or each teacher's ID card number when the temporary password is left blank.</p>
   <form method="post" enctype="multipart/form-data" class="form-grid">
     {% csrf_token %}<input type="hidden" name="action" value="import_teachers">
     {% if import_form.non_field_errors %}<div class="wide message error">{{ import_form.non_field_errors }}</div>{% endif %}
@@ -62,14 +83,26 @@
     <div class="wide"><button class="secondary" type="submit">Import CSV</button></div>
   </form>
 </section>
+{% endif %}
 <script>
   (function () {
-    var checkbox = document.getElementById("id_administrative_office_staff");
-    var fields = document.getElementById("teaching-fields");
-    if (!checkbox || !fields) return;
-    function toggleTeachingFields() { fields.hidden = checkbox.checked; }
-    checkbox.addEventListener("change", toggleTeachingFields);
-    toggleTeachingFields();
+    var roleSelect = document.getElementById("id_role");
+    if (!roleSelect) return;
+    var panels = document.querySelectorAll("[data-staff-role]");
+    var smtPosition = document.getElementById("id_smt_position");
+    function updateStaffFields() {
+      var role = roleSelect.value || "teacher";
+      panels.forEach(function (panel) {
+        panel.hidden = panel.getAttribute("data-staff-role") !== role;
+      });
+      if (smtPosition) smtPosition.required = role === "smt";
+      var fullScope = role === "smt" && smtPosition && ["principal", "deputy_principal"].includes(smtPosition.value);
+      document.querySelector("[data-smt-scope]").hidden = role !== "smt" || !smtPosition.value || fullScope;
+      document.querySelector("[data-full-scope]").hidden = !fullScope;
+    }
+    roleSelect.addEventListener("change", updateStaffFields);
+    if (smtPosition) smtPosition.addEventListener("change", updateStaffFields);
+    updateStaffFields();
   }());
 </script>
 {% endblock %}

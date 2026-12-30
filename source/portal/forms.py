@@ -442,22 +442,44 @@ class ClassTeachingAssignmentForm(forms.Form):
         return data
 
 
-class TeacherForm(forms.Form):
-    full_name = forms.CharField(max_length=150)
+STAFF_ROLE_CHOICES = [
+    (role, dict(Profile.Role.choices)[role]) for role in Profile.STAFF_ROLES
+]
+
+
+class StaffForm(forms.Form):
+    full_name = forms.CharField(max_length=150, label="Full name")
     id_card_no = forms.CharField(label="ID card number", max_length=80)
     email = forms.EmailField(max_length=150)
+    role = forms.ChoiceField(
+        label="Staff role", choices=STAFF_ROLE_CHOICES,
+        initial=Profile.Role.TEACHER, required=False,
+        help_text="Select the portal role for this staff member.",
+    )
+    smt_position = forms.ChoiceField(
+        label="SMT position",
+        choices=[("", "Select SMT position"), *Profile.SmtPosition.choices],
+        required=False,
+        help_text=(
+            "Principals and Deputies have full access. Select grades and subjects for Leading Teachers and SMT Administrators."
+        ),
+    )
+    smt_grades = forms.ModelMultipleChoiceField(
+        queryset=Grade.objects.filter(active=True), label="Grades managed", required=False,
+        widget=forms.CheckboxSelectMultiple,
+    )
+    smt_subjects = forms.ModelMultipleChoiceField(
+        queryset=Subject.objects.filter(active=True), label="Subjects managed", required=False,
+        widget=forms.CheckboxSelectMultiple,
+    )
     temporary_password = forms.CharField(
         label="Temporary password", required=False,
         widget=forms.PasswordInput(attrs={"autocomplete": "new-password"}),
         help_text=(
-            "Leave blank to use the teacher's ID card number as the default temporary password. "
+            "Leave blank to use the staff member's ID card number as the default temporary password. "
             "Otherwise, use at least 7 characters, including a capital letter and a number "
             "(special characters recommended)."
         ),
-    )
-    administrative_office_staff = forms.BooleanField(
-        required=False, label="Administrative Office Staff",
-        help_text="Office staff are added to the Student Affairs list and do not need classes or subjects.",
     )
     classes = forms.ModelMultipleChoiceField(
         queryset=SchoolClass.objects.none(), label="Classes", required=False,
@@ -470,29 +492,84 @@ class TeacherForm(forms.Form):
         help_text="Select the subjects this teacher teaches in the selected classes.",
     )
 
-    def __init__(self, *args, year, **kwargs):
+    def __init__(self, *args, year, profile=None, allowed_roles=None, **kwargs):
+        self.profile = profile
         super().__init__(*args, **kwargs)
+        role_keys = tuple(allowed_roles or Profile.STAFF_ROLES)
+        self.fields["role"].choices = [
+            (value, label) for value, label in STAFF_ROLE_CHOICES if value in role_keys
+        ]
         self.fields["classes"].queryset = SchoolClass.objects.filter(
             year=year,
         ).select_related("grade")
+        if profile is not None:
+            self.fields.pop("temporary_password")
+            if not self.is_bound:
+                self.initial.update(self._profile_initial(profile, year))
+
+    def _profile_initial(self, profile, year):
+        user = profile.user
+        classrooms = list(self.fields["classes"].queryset)
+        by_grade_and_name = {
+            (classroom.grade_id, classroom.name): classroom.pk for classroom in classrooms
+        }
+        class_ids_by_grade = {}
+        for classroom in classrooms:
+            class_ids_by_grade.setdefault(classroom.grade_id, []).append(classroom.pk)
+        class_ids = set()
+        subject_ids = set()
+        assignments = TeachingAssignment.objects.filter(
+            year=year, teacher=user, active=True,
+        )
+        for assignment in assignments:
+            if assignment.class_name:
+                class_id = by_grade_and_name.get((assignment.grade_id, assignment.class_name))
+                if class_id:
+                    class_ids.add(class_id)
+            else:
+                class_ids.update(class_ids_by_grade.get(assignment.grade_id, []))
+            subject_ids.add(assignment.subject_id)
+        allowed_subject_ids = set(
+            self.fields["subjects"].queryset.filter(pk__in=subject_ids).values_list("pk", flat=True)
+        )
+        return {
+            "full_name": user.get_full_name().strip() or user.username,
+            "id_card_no": profile.id_card_no,
+            "email": user.email or user.username,
+            "role": profile.role,
+            "smt_position": profile.smt_position,
+            "smt_grades": list(profile.grades.values_list("pk", flat=True)),
+            "smt_subjects": list(profile.subjects.values_list("pk", flat=True)),
+            "classes": sorted(class_ids),
+            "subjects": sorted(allowed_subject_ids),
+        }
 
     def clean_email(self):
         email = self.cleaned_data["email"].strip().lower()
-        if User.objects.filter(Q(username__iexact=email) | Q(email__iexact=email)).exists():
+        existing = User.objects.filter(Q(username__iexact=email) | Q(email__iexact=email))
+        if self.profile is not None:
+            existing = existing.exclude(pk=self.profile.user_id)
+        if existing.exists():
             raise forms.ValidationError("An account with this email already exists.")
         return email
 
     def clean_full_name(self):
         value = self.cleaned_data["full_name"].strip()
         if not value:
-            raise forms.ValidationError("Enter the teacher's full name.")
+            raise forms.ValidationError("Enter the staff member's full name.")
         return value
 
     def clean_id_card_no(self):
         value = self.cleaned_data["id_card_no"].strip()
         if not value:
-            raise forms.ValidationError("Enter the teacher's ID card number.")
+            raise forms.ValidationError("Enter the staff member's ID card number.")
         return value
+
+    def clean_role(self):
+        role = self.cleaned_data.get("role") or ""
+        if role:
+            return role
+        return Profile.Role.TEACHER
 
     def clean_temporary_password(self):
         value = self.cleaned_data.get("temporary_password") or ""
@@ -503,47 +580,36 @@ class TeacherForm(forms.Form):
 
     def clean(self):
         data = super().clean()
-        if data.get("administrative_office_staff"):
-            return data
-        classes = data.get("classes")
-        subjects = data.get("subjects")
-        if not classes:
-            self.add_error("classes", "Choose at least one class for a teacher.")
-        if not subjects:
-            self.add_error("subjects", "Choose at least one subject for a teacher.")
-        if classes and subjects:
-            missing = set()
-            for classroom in classes:
-                for subject in subjects:
-                    if not GradeSubject.objects.filter(
-                        grade=classroom.grade, subject=subject, active=True,
-                    ).exists():
-                        missing.add((classroom.grade, subject))
-            for grade, subject in missing:
-                self.add_error("subjects", f"{subject} is not enabled for {grade}.")
+        role = data.get("role")
+        if role == Profile.Role.TEACHER:
+            classes = data.get("classes")
+            subjects = data.get("subjects")
+            if not classes:
+                self.add_error("classes", "Choose at least one class for a teacher.")
+            if not subjects:
+                self.add_error("subjects", "Choose at least one subject for a teacher.")
+            if classes and subjects:
+                missing = set()
+                for classroom in classes:
+                    for subject in subjects:
+                        if not GradeSubject.objects.filter(
+                            grade=classroom.grade, subject=subject, active=True,
+                        ).exists():
+                            missing.add((classroom.grade, subject))
+                for grade, subject in missing:
+                    self.add_error("subjects", f"{subject} is not enabled for {grade}.")
+        elif role == Profile.Role.SMT and not data.get("smt_position"):
+            self.add_error("smt_position", "Choose an SMT position for a Senior Management Team member.")
+        elif role == Profile.Role.SMT and data.get("smt_position") == Profile.SmtPosition.LEADING_TEACHER:
+            if not data.get("smt_grades"):
+                self.add_error("smt_grades", "Choose at least one grade.")
+            if not data.get("smt_subjects"):
+                self.add_error("smt_subjects", "Choose at least one subject.")
         return data
 
 
-class StaffRoleForm(forms.Form):
-    profile = forms.ModelChoiceField(
-        queryset=Profile.objects.none(), label="Existing teacher or staff member",
-    )
-    smt_position = forms.ChoiceField(
-        choices=Profile.SmtPosition.choices, label="SMT role", required=False,
-    )
-
-    def __init__(self, *args, include_smt_position=False, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.fields["profile"].queryset = Profile.objects.filter(
-            role__in=Profile.STAFF_ROLES, user__is_active=True, user__is_superuser=False,
-        ).select_related("user").order_by("user__last_name", "user__first_name", "user__email")
-        self.fields["profile"].label_from_instance = lambda profile: (
-            f"{profile.user.get_full_name() or profile.user.username} - {profile.get_role_display()}"
-        )
-        if not include_smt_position:
-            self.fields.pop("smt_position")
-        else:
-            self.fields["smt_position"].required = True
+# Older imports used TeacherForm before the staff flow was unified.
+TeacherForm = StaffForm
 
 
 class CsvUploadForm(forms.Form):

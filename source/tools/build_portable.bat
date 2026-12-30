@@ -27,11 +27,11 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-if exist "%APP_HOME%\runtime\StudentPortalServer" rmdir /s /q "%APP_HOME%\runtime\StudentPortalServer"
+if not exist "%APP_HOME%\runtime\packages" mkdir "%APP_HOME%\runtime\packages"
 if not exist "%APP_HOME%\runtime" mkdir "%APP_HOME%\runtime"
 if not exist "%APP_HOME%\tools" mkdir "%APP_HOME%\tools"
 mkdir build\specs 2>nul
-".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --onedir --name StudentPortalServer --icon "%SOURCE_HOME%\imgs\icon-512.ico" --distpath "%APP_HOME%\runtime" --workpath build\server --specpath build\specs --collect-submodules portal --collect-submodules config --collect-submodules whitenoise --collect-data whitenoise --add-data "%SOURCE_HOME%\portal\templates;portal\templates" --add-data "%SOURCE_HOME%\portal\static;portal\static" --add-data "%SOURCE_HOME%\portal\data;portal\data" --add-data "%SOURCE_HOME%\%PORTAL_STATIC_DIR%;bundled_static" --exclude-module PIL --exclude-module pystray --exclude-module six serve_portal.py
+".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --onedir --name StudentPortalServer --icon "%SOURCE_HOME%\imgs\icon-512.ico" --distpath "%APP_HOME%\runtime\packages" --workpath build\server --specpath build\specs --collect-submodules portal --collect-submodules config --collect-submodules whitenoise --collect-data whitenoise --add-data "%SOURCE_HOME%\portal\templates;portal\templates" --add-data "%SOURCE_HOME%\portal\static;portal\static" --add-data "%SOURCE_HOME%\portal\data;portal\data" --add-data "%SOURCE_HOME%\%PORTAL_STATIC_DIR%;bundled_static" --exclude-module PIL --exclude-module pystray --exclude-module six serve_portal.py
 if errorlevel 1 goto failed
 ".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --onefile --windowed --name StudentPortalManagerPackage --icon "%SOURCE_HOME%\imgs\icon-512.ico" --add-data "%SOURCE_HOME%\imgs;imgs" --distpath build\manager_package --workpath build\manager --specpath build\specs --collect-submodules pystray --hidden-import service_control manager.py
 if errorlevel 1 goto failed

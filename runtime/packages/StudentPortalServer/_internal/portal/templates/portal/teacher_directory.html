@@ -1,0 +1,47 @@
+{% extends 'portal/base.html' %}
+{% block heading %}Staffs{% endblock %}
+{% block subtitle %}{% if year %}Academic year {{ year.name }} · {% endif %}Search, view, and manage staff accounts, portal roles, and teaching assignments.{% endblock %}
+{% block content %}
+{% include 'portal/_staff_password_warning.html' %}
+<section class="panel">
+  <div class="panel-title toolbar-row">
+    <form class="toolbar" method="get">
+      <input name="q" value="{{ query }}" placeholder="Search name, email, ID card no., role, grade, class, subject">
+      <button class="secondary" type="submit">Search</button>
+      <span class="muted">{{ staff_rows|length }} record(s)</span>
+    </form>
+    {% if can_manage %}<a class="primary" href="{% url 'teacher_add' %}">Add staff</a>{% endif %}
+  </div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Staff member</th><th>Portal role</th><th>Grade / class / subjects</th><th>Account</th>{% if can_edit or can_reset_passwords %}<th>Actions</th>{% endif %}</tr></thead>
+      <tbody>
+        {% for row in staff_rows %}
+        <tr>
+          <td>
+            <b>{{ row.profile.user.get_full_name|default:row.profile.user.username }}</b>
+            <small>{{ row.profile.user.email|default:row.profile.user.username }}</small>
+            <small>ID card: {{ row.profile.id_card_no|default:'—' }}</small>
+          </td>
+          <td>
+            <span class="status">{{ row.profile.get_role_display }}</span>
+            {% if row.profile.smt_position %}<small>{{ row.profile.get_smt_position_display }}</small>{% endif %}
+          </td>
+          <td>{% for item in row.assignments %}{{ item.grade }} {{ item.class_name }} · {{ item.subject }}{% if not forloop.last %}<br>{% endif %}{% empty %}{% if row.profile.role == 'teacher' %}<span class="muted">No assignments in this year</span>{% else %}<span class="muted">—</span>{% endif %}{% endfor %}</td>
+          <td><span class="status{% if not row.profile.user.is_active %} status-muted{% endif %}">{% if row.profile.user.is_active %}Active{% else %}Inactive{% endif %}</span></td>
+          {% if can_edit or can_reset_passwords %}
+          <td class="actions-cell">
+            {% if can_edit %}<a class="text-link" href="{% url 'teacher_edit' row.profile.pk %}">Edit</a>{% endif %}
+            {% if can_reset_passwords and row.profile.user.is_active %}{% if can_edit %} · {% endif %}<a class="text-link" href="{% url 'teacher_password_reset' row.profile.pk %}">Reset password</a>{% endif %}
+            {% if not can_edit and not row.profile.user.is_active %}<span class="muted">—</span>{% endif %}
+          </td>
+          {% endif %}
+        </tr>
+        {% empty %}
+        <tr><td colspan="{% if can_edit or can_reset_passwords %}5{% else %}4{% endif %}" class="empty">No staff accounts found{% if query %} for “{{ query }}”{% endif %}{% if can_manage %}. Use <b>Add staff</b> to create one or import a CSV.{% endif %}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}
